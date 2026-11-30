@@ -57,6 +57,16 @@ interface CreateBankPaymentVoucherPageProps {
   currentUser?: UserAccount | null;
 }
 
+function createDefaultTransactionItem(customId?: string): BankPaymentVoucherItem {
+  return {
+    id: customId || `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    description: '',
+    amount: 0,
+    accNo: '',
+    accName: '',
+  };
+}
+
 export const CreateBankPaymentVoucherPage: React.FC<CreateBankPaymentVoucherPageProps> = ({
   addToast,
   initialEditData,
@@ -84,12 +94,12 @@ export const CreateBankPaymentVoucherPage: React.FC<CreateBankPaymentVoucherPage
     initialEditData?.voucherSequence || ''
   );
 
-  // Rincian items (descriptions & amount)
+  // Rincian items (default 1 baris kosong saat membuat voucher baru)
   const [items, setItems] = useState<BankPaymentVoucherItem[]>(() => {
     if (initialEditData?.items && initialEditData.items.length > 0) {
       return initialEditData.items;
     }
-    return SAMPLE_BANK_PAYMENT_VOUCHER.items;
+    return [createDefaultTransactionItem('item-1')];
   });
 
   // Data Bank
@@ -171,7 +181,11 @@ export const CreateBankPaymentVoucherPage: React.FC<CreateBankPaymentVoucherPage
       setVoucherDate(initialEditData.voucherDate || toDateInputString());
       setVoucherPrefix(initialEditData.voucherPrefix || 'VO-');
       setVoucherSequence(initialEditData.voucherSequence || '');
-      setItems(initialEditData.items || []);
+      setItems(
+        initialEditData.items && initialEditData.items.length > 0
+          ? initialEditData.items
+          : [createDefaultTransactionItem('item-1')]
+      );
       setBankName(initialEditData.bankName || 'BCA');
       setBankAccount(initialEditData.bankAccount || '');
       setBankAccountName(initialEditData.bankAccountName || '');
@@ -271,14 +285,7 @@ export const CreateBankPaymentVoucherPage: React.FC<CreateBankPaymentVoucherPage
 
   // Item List Handlers
   const handleAddItem = () => {
-    const newItem: BankPaymentVoucherItem = {
-      id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      description: '',
-      amount: 0,
-      accNo: '',
-      accName: '',
-    };
-    setItems((prev) => [...prev, newItem]);
+    setItems((prev) => [...prev, createDefaultTransactionItem()]);
   };
 
   const handleUpdateItem = (id: string, updates: Partial<BankPaymentVoucherItem>) => {
@@ -496,15 +503,7 @@ export const CreateBankPaymentVoucherPage: React.FC<CreateBankPaymentVoucherPage
     setPayTo('');
     setVoucherDate(toDateInputString());
     setVoucherSequence('');
-    setItems([
-      {
-        id: `item-${Date.now()}`,
-        description: '',
-        amount: 0,
-        accNo: '',
-        accName: '',
-      },
-    ]);
+    setItems([createDefaultTransactionItem()]);
     setBankAccount('');
     setPreparedByName('');
     setPreparedBySignature('');
