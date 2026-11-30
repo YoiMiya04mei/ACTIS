@@ -43,6 +43,7 @@ export type MenuAccessKey =
   | "admin_sync"
   | "settings_users"
   | "settings_access_levels"
+  | "settings_ip_whitelist"
   | "settings_email_gateway"
   | "email_inbox"
   | "logs"
@@ -197,6 +198,12 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
         key: "settings_access_levels",
         label: "Level Akses",
         href: "/settings/access-levels",
+        adminLocked: true,
+      },
+      {
+        key: "settings_ip_whitelist",
+        label: "Whitelist IP Login",
+        href: "/settings/ip-whitelist",
         adminLocked: true,
       },
       {
@@ -600,6 +607,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
     return "logs";
   }
   if (clean.startsWith("/settings/access-levels")) return "settings_access_levels";
+  if (clean.startsWith("/settings/ip-whitelist")) return "settings_ip_whitelist";
   if (clean.startsWith("/settings/email-gateway")) return "settings_email_gateway";
   if (clean.startsWith("/email-inbox")) return "email_inbox";
   if (clean.startsWith("/settings/users")) return "settings_users";

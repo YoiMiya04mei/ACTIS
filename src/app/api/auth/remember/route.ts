@@ -16,6 +16,12 @@ import {
   getRequestClientIp,
 } from "@/lib/security";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
+import {
+  extractClientIpForWhitelist,
+  getLoginIpWhitelistConfig,
+  isEmergencyIpWhitelistBypassed,
+} from "@/lib/ipWhitelistService";
+import { evaluateIpAgainstWhitelist } from "@/lib/ipWhitelistUtils";
 
 async function resolveRememberedUser(request: NextRequest) {
   const rememberCookie = request.cookies.get(REMEMBER_COOKIE_NAME)?.value;
@@ -112,7 +118,8 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => ({}));
     const keepRememberMe = body?.rememberMe !== false;
 
-    const clientIp = getRequestClientIp(request);
+    const detectedIpInfo = extractClientIpForWhitelist(request);
+    const clientIp = detectedIpInfo.ip || getRequestClientIp(request);
     const userAgent = parseUserAgent(request.headers.get("user-agent"));
 
     const ipLimit = checkRateLimit(`remember:ip:${clientIp}`, 15, 60);
@@ -150,6 +157,38 @@ export async function POST(request: NextRequest) {
         },
         { status: 429 }
       );
+    }
+
+    const whitelistConfig = await getLoginIpWhitelistConfig();
+    if (whitelistConfig.enabled && !isEmergencyIpWhitelistBypassed()) {
+      const isExemptAdmin =
+        whitelistConfig.bypassAdmin && resolved.dbUser.role === "admin";
+      if (!isExemptAdmin) {
+        const ipCheck = evaluateIpAgainstWhitelist(detectedIpInfo.ip, whitelistConfig);
+        if (!ipCheck.allowed) {
+          recordActivity({
+            nama_lengkap: resolved.dbUser.nama,
+            email: resolved.dbUser.email,
+            ip_address: detectedIpInfo.ip || "unknown",
+            tipe: "LOGIN_FAILED",
+            aktifitas: `Login Remember Me ditolak Whitelist IP — IP ${detectedIpInfo.ip || "tidak terdeteksi"} untuk ${resolved.dbUser.email} — ${userAgent}`,
+            detail: ipCheck.reason,
+            user_agent: userAgent,
+          }).catch(() => {});
+
+          return NextResponse.json(
+            {
+              success: false,
+              code: "IP_NOT_WHITELISTED",
+              detectedIp: detectedIpInfo.ip,
+              error: detectedIpInfo.ip
+                ? `Akses login ditolak: Alamat IP Anda (${detectedIpInfo.ip}) belum terdaftar di Whitelist IP ACTIS.`
+                : "Akses login ditolak: Alamat IP Anda tidak dapat dideteksi dan belum terdaftar di Whitelist IP ACTIS.",
+            },
+            { status: 403 }
+          );
+        }
+      }
     }
 
     const sessionPayload = {

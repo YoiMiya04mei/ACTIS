@@ -14,6 +14,12 @@ import {
   REMEMBER_COOKIE_NAME,
   REMEMBER_TOKEN_MAX_AGE,
 } from "@/lib/security";
+import {
+  extractClientIpForWhitelist,
+  getLoginIpWhitelistConfig,
+  isEmergencyIpWhitelistBypassed,
+} from "@/lib/ipWhitelistService";
+import { evaluateIpAgainstWhitelist } from "@/lib/ipWhitelistUtils";
 
 const STANDARD_SESSION_MAX_AGE = 60 * 60 * 24; // 24 hours without Remember Me
 
@@ -27,7 +33,8 @@ function getClientIp(req: NextRequest): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const clientIp = getClientIp(request);
+    const detectedIpInfo = extractClientIpForWhitelist(request);
+    const clientIp = detectedIpInfo.ip || getClientIp(request);
     const userAgent = parseUserAgent(request.headers.get("user-agent"));
 
     // Rate Limiting Protection (Brute Force Defense)
@@ -45,6 +52,37 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => ({}));
     const { email, password, rememberMe } = body;
     const useRemember = Boolean(rememberMe);
+
+    const whitelistConfig = await getLoginIpWhitelistConfig();
+    const whitelistActive =
+      whitelistConfig.enabled && !isEmergencyIpWhitelistBypassed();
+    const ipCheck = evaluateIpAgainstWhitelist(detectedIpInfo.ip, whitelistConfig);
+
+    if (whitelistActive && !whitelistConfig.bypassAdmin && !ipCheck.allowed) {
+      const attemptedEmail =
+        typeof email === "string" && email.trim() ? email.trim().toLowerCase() : "-";
+      recordActivity({
+        nama_lengkap: attemptedEmail !== "-" ? attemptedEmail.split("@")[0] : "IP Ditolak",
+        email: attemptedEmail !== "-" ? attemptedEmail : undefined,
+        ip_address: detectedIpInfo.ip || "unknown",
+        tipe: "LOGIN_FAILED",
+        aktifitas: `Login ditolak Whitelist IP — IP ${detectedIpInfo.ip || "tidak terdeteksi"} tidak terdaftar — ${userAgent}`,
+        detail: ipCheck.reason,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: false,
+          code: "IP_NOT_WHITELISTED",
+          detectedIp: detectedIpInfo.ip,
+          error: detectedIpInfo.ip
+            ? `Akses login ditolak: Alamat IP Anda (${detectedIpInfo.ip}) belum terdaftar di Whitelist IP ACTIS. Hubungi Administrator.`
+            : "Akses login ditolak: Alamat IP Anda tidak dapat dideteksi dan belum terdaftar di Whitelist IP ACTIS.",
+        },
+        { status: 403 }
+      );
+    }
 
     if (!email || !password) {
       return NextResponse.json(
@@ -119,6 +157,35 @@ export async function POST(request: NextRequest) {
           success: false,
           error:
             "Akun ini khusus untuk Web Request Barang. Silakan login menggunakan username di /request-barang.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (
+      whitelistActive &&
+      whitelistConfig.bypassAdmin &&
+      user.role !== "admin" &&
+      !ipCheck.allowed
+    ) {
+      recordActivity({
+        nama_lengkap: user.nama,
+        email: user.email,
+        ip_address: detectedIpInfo.ip || "unknown",
+        tipe: "LOGIN_FAILED",
+        aktifitas: `Login ditolak Whitelist IP — IP ${detectedIpInfo.ip || "tidak terdeteksi"} untuk akun ${user.email} (${user.role}) tidak diizinkan — ${userAgent}`,
+        detail: ipCheck.reason,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: false,
+          code: "IP_NOT_WHITELISTED",
+          detectedIp: detectedIpInfo.ip,
+          error: detectedIpInfo.ip
+            ? `Akses login ditolak: Alamat IP Anda (${detectedIpInfo.ip}) belum terdaftar di Whitelist IP ACTIS. Hubungi Administrator.`
+            : "Akses login ditolak: Alamat IP Anda tidak dapat dideteksi dan belum terdaftar di Whitelist IP ACTIS.",
         },
         { status: 403 }
       );

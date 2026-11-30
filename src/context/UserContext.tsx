@@ -290,18 +290,20 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        try {
-          fetch("/api/logs", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              nama_lengkap: email.split("@")[0] || email,
-              email,
-              tipe: "LOGIN_FAILED",
-              aktifitas: `Login gagal — username ${email.split("@")[0] || email}`,
-            }),
-          }).catch(() => {});
-        } catch {}
+        if (data.code !== "IP_NOT_WHITELISTED") {
+          try {
+            fetch("/api/logs", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                nama_lengkap: email.split("@")[0] || email,
+                email,
+                tipe: "LOGIN_FAILED",
+                aktifitas: `Login gagal — username ${email.split("@")[0] || email}`,
+              }),
+            }).catch(() => {});
+          } catch {}
+        }
         return { success: false, error: data.error || "Login gagal. Periksa email dan password Anda." };
       }
 

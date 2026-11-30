@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock,
+  ShieldAlert,
 } from "lucide-react";
 
 interface RememberedAccount {
@@ -293,8 +294,19 @@ export default function LoginPage() {
               role="alert"
               className="mb-5 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-200 text-xs flex items-start space-x-2.5 animate-fadeIn focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              {error.includes("Whitelist IP") ? (
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                {error.includes("Whitelist IP") && (
+                  <p className="font-bold text-rose-800 dark:text-rose-100">
+                    Akses IP Dibatasi
+                  </p>
+                )}
+                <span>{error}</span>
+              </div>
             </div>
           )}
 

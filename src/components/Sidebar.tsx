@@ -41,6 +41,7 @@ import {
   Lock,
   Mail,
   Inbox,
+  ShieldAlert,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -95,6 +96,7 @@ export function Sidebar({
     "admin_sync",
     "settings_users",
     "settings_access_levels",
+    "settings_ip_whitelist",
     "email_inbox",
     "settings_email_gateway",
     "logs",
@@ -1182,6 +1184,30 @@ export function Sidebar({
                         }`}
                       />
                       <span>Level Akses</span>
+                    </div>
+                  </Link>
+                  )}
+
+                  {hasMenuAccess("settings_ip_whitelist") && (
+                  <Link
+                    href="/settings/ip-whitelist"
+                    onClick={onCloseMobile}
+                    className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+                      pathname.startsWith("/settings/ip-whitelist")
+                        ? "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/80 font-bold shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                    title="Batasi Login Hanya dari Alamat IP / CIDR Terdaftar"
+                  >
+                    <div className="flex items-center space-x-3">
+                      <ShieldAlert
+                        className={`w-5 h-5 shrink-0 ${
+                          pathname.startsWith("/settings/ip-whitelist")
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-slate-400 group-hover:text-rose-600 dark:group-hover:text-rose-400"
+                        }`}
+                      />
+                      <span>Whitelist IP Login</span>
                     </div>
                   </Link>
                   )}

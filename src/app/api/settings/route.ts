@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 
 const SENSITIVE_SETTING_KEYS = new Set<string>([
   "actis_email_gateway_v1",
+  "actis_login_ip_whitelist_v1",
 ]);
 
 export async function GET(request: NextRequest) {

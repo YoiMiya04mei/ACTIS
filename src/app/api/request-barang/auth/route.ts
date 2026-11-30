@@ -29,6 +29,12 @@ import {
   normalizeUsername,
   syncLegacyRequestBarangUsersIfAny,
 } from "@/lib/requestBarangAuth";
+import {
+  extractClientIpForWhitelist,
+  getLoginIpWhitelistConfig,
+  isEmergencyIpWhitelistBypassed,
+} from "@/lib/ipWhitelistService";
+import { evaluateIpAgainstWhitelist } from "@/lib/ipWhitelistUtils";
 
 export const dynamic = "force-dynamic";
 
@@ -166,7 +172,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const clientIp = getRequestClientIp(request);
+    const detectedIpInfo = extractClientIpForWhitelist(request);
+    const clientIp = detectedIpInfo.ip || getRequestClientIp(request);
     const userAgent = parseUserAgent(request.headers.get("user-agent"));
 
     const ipLimit = checkRateLimit(`login:ip:${clientIp}`, 15, 60);
@@ -181,6 +188,41 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
+
+    const whitelistConfig = await getLoginIpWhitelistConfig();
+    if (
+      whitelistConfig.enabled &&
+      whitelistConfig.applyToRequestBarang &&
+      !isEmergencyIpWhitelistBypassed()
+    ) {
+      const ipCheck = evaluateIpAgainstWhitelist(detectedIpInfo.ip, whitelistConfig);
+      if (!ipCheck.allowed) {
+        const rbUsername =
+          typeof body?.username === "string" && body.username.trim()
+            ? body.username.trim().toLowerCase()
+            : "-";
+        recordActivity({
+          nama_lengkap: rbUsername !== "-" ? rbUsername : "IP Ditolak",
+          ip_address: detectedIpInfo.ip || "unknown",
+          tipe: "LOGIN_FAILED",
+          aktifitas: `Login portal /request-barang ditolak Whitelist IP — IP ${detectedIpInfo.ip || "tidak terdeteksi"} tidak terdaftar — ${userAgent}`,
+          detail: ipCheck.reason,
+          user_agent: userAgent,
+        }).catch(() => {});
+
+        return NextResponse.json(
+          {
+            success: false,
+            code: "IP_NOT_WHITELISTED",
+            detectedIp: detectedIpInfo.ip,
+            error: detectedIpInfo.ip
+              ? `Akses login portal ditolak: Alamat IP Anda (${detectedIpInfo.ip}) belum terdaftar di Whitelist IP ACTIS.`
+              : "Akses login portal ditolak: Alamat IP Anda tidak dapat dideteksi dan belum terdaftar di Whitelist IP ACTIS.",
+          },
+          { status: 403 }
+        );
+      }
+    }
     const useRememberCookie = Boolean(body?.useRememberCookie);
 
     // Quick login via verified Remember Me token
