@@ -585,7 +585,12 @@ export async function runBackupForDevice(
   }
 }
 
-export async function runScheduledBackupsTick(forceRunAll = false, triggeredBy = "Scheduler Auto") {
+export async function runScheduledBackupsTick(
+  forceRunAll = false,
+  triggeredBy = "Scheduler Auto",
+  groupFilter?: string | null
+) {
+  const { deviceMatchesGroupFilter } = await import("@/lib/backupGroupUtils");
   const globalSettings = await getBackupGlobalSettings();
   const now = new Date();
 
@@ -597,9 +602,14 @@ export async function runScheduledBackupsTick(forceRunAll = false, triggeredBy =
     orderBy: { name: "asc" },
   });
 
+  const scopedDevices =
+    groupFilter && groupFilter !== "ALL"
+      ? devices.filter((d) => deviceMatchesGroupFilter(d, groupFilter))
+      : devices;
+
   const targetDevices = forceRunAll
-    ? devices
-    : devices.filter((d) => isDeviceDueForAutoBackup(d, globalSettings, now));
+    ? scopedDevices
+    : scopedDevices.filter((d) => isDeviceDueForAutoBackup(d, globalSettings, now));
 
   const results: Array<{ deviceId: string; deviceName: string; success: boolean; error?: string }> = [];
 
@@ -663,7 +673,7 @@ export async function runScheduledBackupsTick(forceRunAll = false, triggeredBy =
   }
 
   return {
-    checked: devices.length,
+    checked: scopedDevices.length,
     executed: results.length,
     succeeded: results.filter((r) => r.success).length,
     failed: results.filter((r) => !r.success).length,

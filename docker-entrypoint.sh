@@ -82,6 +82,9 @@ BEGIN
       EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS "users_username_key" ON "users"("username")';
     END IF;
   END IF;
+  IF to_regclass(format('%I.network_devices', current_schema())) IS NOT NULL THEN
+    ALTER TABLE "network_devices" ADD COLUMN IF NOT EXISTS "device_group" TEXT;
+  END IF;
 END $actis$;
 SQL
 

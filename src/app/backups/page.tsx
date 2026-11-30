@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
   Archive,
@@ -26,6 +26,10 @@ import {
   FileArchive,
   Play,
   ArrowRightLeft,
+  Layers,
+  ChevronDown,
+  ChevronRight,
+  FolderKanban,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { useDialog } from "@/context/DialogContext";
@@ -34,15 +38,26 @@ import { GDriveSettingsModal } from "@/components/backups/GDriveSettingsModal";
 import { ConfigViewerDiffModal } from "@/components/backups/ConfigViewerDiffModal";
 import { ManualUploadModal } from "@/components/backups/ManualUploadModal";
 import { ConfigTranslatorModal } from "@/components/backups/ConfigTranslatorModal";
+import { DeviceGroupModal } from "@/components/backups/DeviceGroupModal";
 import {
   formatBackupSize,
   formatJakartaDateTime,
   formatScheduleLabel,
   getVendorProfile,
 } from "@/lib/backupVendorProfiles";
+import {
+  deviceMatchesGroupFilter,
+  filterDevicesByGroup,
+  formatDeviceGroupLabel,
+  groupNetworkDevices,
+  summarizeDeviceGroups,
+  UNGROUPED_GROUP_KEY,
+  UNGROUPED_GROUP_LABEL,
+} from "@/lib/backupGroupUtils";
 
 interface BackupSummary {
   total_devices: number;
+  total_groups?: number;
   active_auto_devices: number;
   success_devices: number;
   failed_devices: number;
@@ -102,7 +117,10 @@ export default function NetworkBackupsPage() {
   const [backups, setBackups] = useState<any[]>([]);
   const [popSites, setPopSites] = useState<any[]>([]);
 
-  // Filters
+  // Filters & Grouping View
+  const [selectedGroup, setSelectedGroup] = useState<string>("ALL");
+  const [groupViewEnabled, setGroupViewEnabled] = useState<boolean>(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("ALL");
   const [selectedVendor, setSelectedVendor] = useState<string>("ALL");
   const [selectedBackupType, setSelectedBackupType] = useState<string>("ALL");
@@ -112,6 +130,7 @@ export default function NetworkBackupsPage() {
   // Action busy states
   const [savingSettings, setSavingSettings] = useState(false);
   const [runningBatch, setRunningBatch] = useState(false);
+  const [runningGroupKey, setRunningGroupKey] = useState<string | null>(null);
   const [syncingPending, setSyncingPending] = useState(false);
   const [runningDeviceId, setRunningDeviceId] = useState<string | null>(null);
   const [testingDeviceId, setTestingDeviceId] = useState<string | null>(null);
@@ -120,6 +139,9 @@ export default function NetworkBackupsPage() {
   // Modals
   const [showDeviceModal, setShowDeviceModal] = useState(false);
   const [editingDevice, setEditingDevice] = useState<any | null>(null);
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [groupModalTab, setGroupModalTab] = useState<"assign" | "rename">("assign");
+  const [groupModalPreset, setGroupModalPreset] = useState<string>("");
   const [showGDriveModal, setShowGDriveModal] = useState(false);
   const [showManualModal, setShowManualModal] = useState(false);
   const [viewerBackupId, setViewerBackupId] = useState<string | null>(null);
@@ -155,6 +177,7 @@ export default function NetworkBackupsPage() {
     if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams();
+      if (selectedGroup !== "ALL") params.set("group", selectedGroup);
       if (selectedDeviceId !== "ALL") params.set("deviceId", selectedDeviceId);
       if (selectedVendor !== "ALL") params.set("vendor", selectedVendor);
       if (selectedBackupType !== "ALL") params.set("backupType", selectedBackupType);
@@ -189,7 +212,7 @@ export default function NetworkBackupsPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [selectedDeviceId, selectedVendor, selectedBackupType, selectedGdriveStatus, searchQuery]);
+  }, [selectedGroup, selectedDeviceId, selectedVendor, selectedBackupType, selectedGdriveStatus, searchQuery]);
 
   useEffect(() => {
     fetchBackupsData(false);
@@ -251,9 +274,48 @@ export default function NetworkBackupsPage() {
     }
   };
 
+  const handleSelectGroupFilter = (nextGroup: string) => {
+    setSelectedGroup(nextGroup);
+    if (nextGroup !== "ALL" && selectedDeviceId !== "ALL") {
+      const curDev = devices.find((d) => d.id === selectedDeviceId);
+      if (curDev && !deviceMatchesGroupFilter(curDev, nextGroup)) {
+        setSelectedDeviceId("ALL");
+      }
+    }
+  };
+
+  const handleRunGroupBackup = async (groupKey: string, viaPrimaryBar = false) => {
+    if (viaPrimaryBar) setRunningBatch(true);
+    else setRunningGroupKey(groupKey);
+
+    try {
+      const res = await fetch("/api/backups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "backup_all", group: groupKey }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Gagal menjalankan backup group.");
+      }
+      showToast("success", json.message);
+      await fetchBackupsData(true);
+    } catch (err: any) {
+      showToast("error", err.message);
+    } finally {
+      if (viaPrimaryBar) setRunningBatch(false);
+      else setRunningGroupKey(null);
+    }
+  };
+
   const handleBackupNowPrimary = async () => {
     if (selectedDeviceId !== "ALL") {
       await handleRunDeviceBackup(selectedDeviceId);
+      return;
+    }
+
+    if (selectedGroup !== "ALL") {
+      await handleRunGroupBackup(selectedGroup, true);
       return;
     }
 
@@ -367,6 +429,33 @@ export default function NetworkBackupsPage() {
     }
   };
 
+  useEffect(() => {
+    if (selectedGroup === "ALL" || devices.length === 0) return;
+    if (!devices.some((d) => deviceMatchesGroupFilter(d, selectedGroup))) {
+      setSelectedGroup("ALL");
+    }
+  }, [devices, selectedGroup]);
+
+  const groupSummary = useMemo(() => summarizeDeviceGroups(devices), [devices]);
+  const visibleDevices = useMemo(
+    () => filterDevicesByGroup(devices, selectedGroup),
+    [devices, selectedGroup]
+  );
+  const groupedDevices = useMemo(() => groupNetworkDevices(visibleDevices), [visibleDevices]);
+  const exportZipHref = useMemo(() => {
+    const sp = new URLSearchParams();
+    if (selectedDeviceId !== "ALL") sp.set("deviceId", selectedDeviceId);
+    else if (selectedGroup !== "ALL") sp.set("group", selectedGroup);
+    const qs = sp.toString();
+    return `/api/backups/export-zip${qs ? `?${qs}` : ""}`;
+  }, [selectedDeviceId, selectedGroup]);
+
+  const openGroupModal = (tab: "assign" | "rename" = "assign", presetGroup = "") => {
+    setGroupModalTab(tab);
+    setGroupModalPreset(presetGroup);
+    setShowGroupModal(true);
+  };
+
   if (authError === "AUTH_REQUIRED") {
     return (
       <div className="max-w-xl mx-auto mt-16 p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-4 shadow-sm">
@@ -402,6 +491,159 @@ export default function NetworkBackupsPage() {
   }
 
   const selectedDeviceObj = devices.find((d) => d.id === selectedDeviceId) || null;
+
+  const renderDeviceRow = (dev: any) => {
+    const isSelected = selectedDeviceId === dev.id;
+    const prof = getVendorProfile(dev.vendor);
+    const badgeCls = VENDOR_BADGE_MAP[prof.id] || VENDOR_BADGE_MAP.custom;
+    return (
+      <tr
+        key={dev.id}
+        className={`transition ${
+          isSelected
+            ? "bg-blue-50/70 dark:bg-blue-950/30"
+            : "hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+        }`}
+      >
+        <td className="py-3 px-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedDeviceId(isSelected ? "ALL" : dev.id)}
+              className="text-left group"
+            >
+              <span className="font-black text-slate-900 dark:text-white group-hover:text-blue-600">
+                {dev.name}
+              </span>
+            </button>
+            {dev.device_group ? (
+              <button
+                type="button"
+                onClick={() =>
+                  handleSelectGroupFilter(selectedGroup === dev.device_group ? "ALL" : dev.device_group)
+                }
+                title="Klik untuk filter berdasarkan group ini"
+                className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 text-[10px] font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>{dev.device_group}</span>
+              </button>
+            ) : (
+              !groupViewEnabled && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-semibold">
+                  {UNGROUPED_GROUP_LABEL}
+                </span>
+              )
+            )}
+          </div>
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            {dev.host}:{dev.port} {dev.protocol === "manual" ? "• Manual" : ""}
+          </div>
+          {dev.pop_site && (
+            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
+              Site: {dev.pop_site.site_id}
+            </div>
+          )}
+        </td>
+        <td className="py-3 px-4">
+          <span className={`inline-block px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badgeCls}`}>
+            {prof.shortLabel}
+          </span>
+        </td>
+        <td className="py-3 px-4">
+          <div className="font-semibold text-slate-700 dark:text-slate-200">
+            {dev.schedule_mode === "global"
+              ? `Global (${globalSettings.default_interval_days}d)`
+              : formatScheduleLabel(dev.schedule_mode, dev.schedule_days)}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {dev.auto_backup_enabled && dev.protocol === "ssh"
+              ? `${dev.schedule_time || globalSettings.window_start} WIB`
+              : "Auto Nonaktif"}
+          </div>
+        </td>
+        <td className="py-3 px-4 text-slate-600 dark:text-slate-300 font-mono">
+          {formatJakartaDateTime(dev.last_backup_at)}
+        </td>
+        <td className="py-3 px-4 text-slate-600 dark:text-slate-300 font-mono">
+          {dev.next_backup_at ? formatJakartaDateTime(dev.next_backup_at) : "-"}
+        </td>
+        <td className="py-3 px-4">
+          {dev.last_status === "SUCCESS" && (
+            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>OK</span>
+            </span>
+          )}
+          {dev.last_status === "FAILED" && (
+            <span
+              title={dev.last_error || "Gagal"}
+              className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[11px]"
+            >
+              <AlertTriangle className="w-3 h-3" />
+              <span>Failed</span>
+            </span>
+          )}
+          {(dev.last_status === "IDLE" || dev.last_status === "RUNNING") && (
+            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-[11px]">
+              <span>{dev.last_status}</span>
+            </span>
+          )}
+        </td>
+        <td className="py-3 px-4 text-right">
+          <div className="inline-flex items-center space-x-1">
+            {dev.protocol === "ssh" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleRunDeviceBackup(dev.id)}
+                  disabled={runningDeviceId === dev.id}
+                  title="Tarik Backup Sekarang"
+                  className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  {runningDeviceId === dev.id ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTestSshDevice(dev.id)}
+                  disabled={testingDeviceId === dev.id}
+                  title="Tes Koneksi SSH"
+                  className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Wifi className={`w-3.5 h-3.5 ${testingDeviceId === dev.id ? "animate-pulse text-blue-600" : ""}`} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingDevice(dev);
+                setShowDeviceModal(true);
+              }}
+              title="Edit Perangkat"
+              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/60"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleDeleteDevice(dev)}
+                title="Hapus Perangkat"
+                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -466,11 +708,15 @@ export default function NetworkBackupsPage() {
           </button>
 
           <a
-            href={`/api/backups/export-zip${selectedDeviceId !== "ALL" ? `?deviceId=${selectedDeviceId}` : ""}`}
+            href={exportZipHref}
             className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold"
           >
             <FileArchive className="w-4 h-4 text-indigo-500" />
-            <span>Download ZIP</span>
+            <span>
+              {selectedGroup !== "ALL" && selectedDeviceId === "ALL"
+                ? "Download ZIP (Group)"
+                : "Download ZIP"}
+            </span>
           </a>
 
           {isAdmin && (
@@ -521,7 +767,8 @@ export default function NetworkBackupsPage() {
               {summary?.total_devices ?? 0}
             </span>
             <span className="text-xs text-slate-500">
-              ({summary?.active_auto_devices ?? 0} auto terjadwal)
+              ({summary?.active_auto_devices ?? 0} auto
+              {groupSummary.namedGroups.length > 0 ? ` • ${groupSummary.namedGroups.length} group` : ""})
             </span>
           </div>
         </div>
@@ -758,10 +1005,14 @@ export default function NetworkBackupsPage() {
             )}
             <span>
               {runningBatch
-                ? "Menarik Config Semua Perangkat..."
+                ? selectedGroup !== "ALL"
+                  ? `Menarik Config Group: ${formatDeviceGroupLabel(selectedGroup)}...`
+                  : "Menarik Config Semua Perangkat..."
                 : selectedDeviceObj
                   ? `Backup Config Now (${selectedDeviceObj.name})`
-                  : "Backup Config Now (Semua Perangkat)"}
+                  : selectedGroup !== "ALL"
+                    ? `Backup Config Now (Group: ${formatDeviceGroupLabel(selectedGroup)})`
+                    : "Backup Config Now (Semua Perangkat)"}
             </span>
           </button>
 
@@ -788,27 +1039,109 @@ export default function NetworkBackupsPage() {
         </button>
       </div>
 
-      {/* Network Devices Inventory Section */}
+      {/* Network Devices Inventory Section (Grouped by Group) */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-black text-slate-900 dark:text-white">
-              Daftar Perangkat Network ({devices.length})
+              Daftar Perangkat Network ({visibleDevices.length}
+              {selectedGroup !== "ALL" ? ` dari ${devices.length}` : ""})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Klik nama perangkat untuk memfilter tabel riwayat backup-nya di bawah.
+              Klik nama perangkat atau pilih group untuk memfilter daftar &amp; riwayat backup di bawah.
             </p>
           </div>
-          {selectedDeviceId !== "ALL" && (
+
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedDeviceId !== "ALL" && (
+              <button
+                type="button"
+                onClick={() => setSelectedDeviceId("ALL")}
+                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline mr-1"
+              >
+                Tampilkan Semua Perangkat
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setSelectedDeviceId("ALL")}
-              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline"
+              onClick={() => setGroupViewEnabled((v) => !v)}
+              title={groupViewEnabled ? "Ubah ke tampilan daftar datar" : "Kelompokkan tampilan berdasarkan group"}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition ${
+                groupViewEnabled
+                  ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"
+                  : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+              }`}
             >
-              Tampilkan Semua Perangkat
+              <Layers className="w-3.5 h-3.5" />
+              <span>{groupViewEnabled ? "Tampilan Per Group" : "Tampilan Datar"}</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => openGroupModal("assign", selectedGroup === "ALL" ? "" : selectedGroup)}
+              disabled={devices.length === 0}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            >
+              <FolderKanban className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Kelola Group</span>
+            </button>
+          </div>
         </div>
+
+        {/* Group Filter Strip */}
+        {devices.length > 0 && (
+          <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 mr-1">
+              Group:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectGroupFilter("ALL")}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-bold border transition ${
+                selectedGroup === "ALL"
+                  ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-xs"
+                  : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400"
+              }`}
+            >
+              <span>Semua Group</span>
+              <span className="opacity-75">({devices.length})</span>
+            </button>
+
+            {groupSummary.groups.map((grp) => {
+              const active = selectedGroup.toLowerCase() === grp.key.toLowerCase();
+              return (
+                <button
+                  key={grp.key}
+                  type="button"
+                  onClick={() => handleSelectGroupFilter(active ? "ALL" : grp.key)}
+                  className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-bold border transition ${
+                    active
+                      ? grp.isUngrouped
+                        ? "bg-amber-600 text-white border-amber-600 shadow-xs"
+                        : "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                      : grp.isUngrouped
+                        ? "bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800/60 hover:border-amber-400"
+                        : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                  }`}
+                >
+                  <span>{grp.label}</span>
+                  <span className="opacity-75">({grp.count})</span>
+                </button>
+              );
+            })}
+
+            {groupSummary.namedGroups.length === 0 && (
+              <button
+                type="button"
+                onClick={() => openGroupModal("assign", "")}
+                className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline ml-1"
+              >
+                + Buat Group Pertama
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -824,144 +1157,131 @@ export default function NetworkBackupsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-              {devices.length === 0 ? (
+              {visibleDevices.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500 dark:text-slate-400">
-                    Belum ada perangkat terdaftar. Klik <strong>+ Tambah Perangkat</strong> untuk mendaftarkan router MikroTik, Juniper, Huawei, atau Cisco Anda.
-                  </td>
-                </tr>
-              ) : (
-                devices.map((dev) => {
-                  const isSelected = selectedDeviceId === dev.id;
-                  const prof = getVendorProfile(dev.vendor);
-                  const badgeCls = VENDOR_BADGE_MAP[prof.id] || VENDOR_BADGE_MAP.custom;
-                  return (
-                    <tr
-                      key={dev.id}
-                      className={`transition ${
-                        isSelected
-                          ? "bg-blue-50/70 dark:bg-blue-950/30"
-                          : "hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
-                      }`}
-                    >
-                      <td className="py-3 px-4">
+                    {devices.length === 0 ? (
+                      <>
+                        Belum ada perangkat terdaftar. Klik <strong>+ Tambah Perangkat</strong> untuk mendaftarkan router MikroTik, Juniper, Huawei, atau Cisco Anda.
+                      </>
+                    ) : (
+                      <div className="space-y-2">
+                        <p>Tidak ada perangkat di group ini.</p>
                         <button
                           type="button"
-                          onClick={() => setSelectedDeviceId(isSelected ? "ALL" : dev.id)}
-                          className="text-left group"
+                          onClick={() => handleSelectGroupFilter("ALL")}
+                          className="text-xs font-bold text-blue-600 hover:underline"
                         >
-                          <div className="font-black text-slate-900 dark:text-white group-hover:text-blue-600">
-                            {dev.name}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                            {dev.host}:{dev.port} {dev.protocol === "manual" ? "• Manual" : ""}
-                          </div>
-                          {dev.pop_site && (
-                            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
-                              Site: {dev.pop_site.site_id}
-                            </div>
-                          )}
+                          Tampilkan Semua Group
                         </button>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`inline-block px-2 py-0.5 rounded-lg border text-[11px] font-bold ${badgeCls}`}>
-                          {prof.shortLabel}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-700 dark:text-slate-200">
-                          {dev.schedule_mode === "global"
-                            ? `Global (${globalSettings.default_interval_days}d)`
-                            : formatScheduleLabel(dev.schedule_mode, dev.schedule_days)}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {dev.auto_backup_enabled && dev.protocol === "ssh"
-                            ? `${dev.schedule_time || globalSettings.window_start} WIB`
-                            : "Auto Nonaktif"}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300 font-mono">
-                        {formatJakartaDateTime(dev.last_backup_at)}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300 font-mono">
-                        {dev.next_backup_at ? formatJakartaDateTime(dev.next_backup_at) : "-"}
-                      </td>
-                      <td className="py-3 px-4">
-                        {dev.last_status === "SUCCESS" && (
-                          <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>OK</span>
-                          </span>
-                        )}
-                        {dev.last_status === "FAILED" && (
-                          <span
-                            title={dev.last_error || "Gagal"}
-                            className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[11px]"
-                          >
-                            <AlertTriangle className="w-3 h-3" />
-                            <span>Failed</span>
-                          </span>
-                        )}
-                        {(dev.last_status === "IDLE" || dev.last_status === "RUNNING") && (
-                          <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold text-[11px]">
-                            <span>{dev.last_status}</span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center space-x-1">
-                          {dev.protocol === "ssh" && (
-                            <>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ) : groupViewEnabled ? (
+                groupedDevices.map((grp) => {
+                  const isCollapsed = Boolean(collapsedGroups[grp.key]);
+                  const okCount = grp.devices.filter((d) => d.last_status === "SUCCESS").length;
+                  const failedCount = grp.devices.filter((d) => d.last_status === "FAILED").length;
+                  const sshCount = grp.devices.filter((d) => d.protocol === "ssh").length;
+                  const isRunningGrp = runningGroupKey === grp.key;
+                  const isFocused = selectedGroup.toLowerCase() === grp.key.toLowerCase();
+
+                  return (
+                    <React.Fragment key={`group-section-${grp.key}`}>
+                      <tr className="bg-slate-50/90 dark:bg-slate-800/60 border-y border-slate-200/80 dark:border-slate-700/80">
+                        <td colSpan={7} className="py-2.5 px-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleRunDeviceBackup(dev.id)}
-                                disabled={runningDeviceId === dev.id}
-                                title="Tarik Backup Sekarang"
-                                className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 disabled:opacity-50"
+                                onClick={() =>
+                                  setCollapsedGroups((prev) => ({
+                                    ...prev,
+                                    [grp.key]: !prev[grp.key],
+                                  }))
+                                }
+                                className="inline-flex items-center space-x-1.5 text-left group"
                               >
-                                {runningDeviceId === dev.id ? (
-                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                {isCollapsed ? (
+                                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-white" />
                                 ) : (
-                                  <Play className="w-3.5 h-3.5" />
+                                  <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-white" />
                                 )}
+                                <span
+                                  className={`inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-lg text-xs font-black border ${
+                                    grp.isUngrouped
+                                      ? "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800"
+                                      : "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-200 border-indigo-200 dark:border-indigo-800"
+                                  }`}
+                                >
+                                  <Layers className="w-3.5 h-3.5" />
+                                  <span>{grp.label}</span>
+                                </span>
                               </button>
+
+                              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                                {grp.devices.length} perangkat
+                              </span>
+
+                              {okCount > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                                  {okCount} OK
+                                </span>
+                              )}
+                              {failedCount > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+                                  {failedCount} Failed
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleTestSshDevice(dev.id)}
-                                disabled={testingDeviceId === dev.id}
-                                title="Tes Koneksi SSH"
-                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                                onClick={() => handleSelectGroupFilter(isFocused ? "ALL" : grp.key)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                               >
-                                <Wifi className={`w-3.5 h-3.5 ${testingDeviceId === dev.id ? "animate-pulse text-blue-600" : ""}`} />
+                                {isFocused ? "Reset Filter" : "Filter Group"}
                               </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingDevice(dev);
-                              setShowDeviceModal(true);
-                            }}
-                            title="Edit Perangkat"
-                            className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/60"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteDevice(dev)}
-                              title="Hapus Perangkat"
-                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openGroupModal(grp.isUngrouped ? "assign" : "rename", grp.key)
+                                }
+                                title="Atur anggota atau ubah nama group"
+                                className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{grp.isUngrouped ? "Kelompokkan" : "Ubah Group"}</span>
+                              </button>
+
+                              {sshCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRunGroupBackup(grp.key)}
+                                  disabled={isRunningGrp || runningBatch}
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold disabled:opacity-60 shadow-2xs"
+                                >
+                                  {isRunningGrp ? (
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Play className="w-3 h-3" />
+                                  )}
+                                  <span>{isRunningGrp ? "Menarik..." : "Backup Group"}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                      {!isCollapsed && grp.devices.map(renderDeviceRow)}
+                    </React.Fragment>
                   );
                 })
+              ) : (
+                visibleDevices.map(renderDeviceRow)
               )}
             </tbody>
           </table>
@@ -973,7 +1293,12 @@ export default function NetworkBackupsPage() {
         <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-black text-slate-900 dark:text-white">
-              Riwayat Backup Konfigurasi {selectedDeviceObj ? `— ${selectedDeviceObj.name}` : ""}
+              Riwayat Backup Konfigurasi{" "}
+              {selectedDeviceObj
+                ? `— ${selectedDeviceObj.name}`
+                : selectedGroup !== "ALL"
+                  ? `— Group: ${formatDeviceGroupLabel(selectedGroup)}`
+                  : ""}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Menampilkan tanggal backup (WIB), jumlah baris, ukuran file, tipe (auto/manual/upload), &amp; status sinkron Google Drive.
@@ -987,10 +1312,26 @@ export default function NetworkBackupsPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari perangkat / IP..."
+                placeholder="Cari perangkat / IP / group..."
                 className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none"
               />
             </div>
+
+            <select
+              value={selectedGroup}
+              onChange={(e) => handleSelectGroupFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+            >
+              <option value="ALL">Semua Group</option>
+              {groupSummary.namedGroups.map((grpName) => (
+                <option key={grpName} value={grpName}>
+                  Group: {grpName}
+                </option>
+              ))}
+              {groupSummary.ungroupedCount > 0 && (
+                <option value={UNGROUPED_GROUP_KEY}>{UNGROUPED_GROUP_LABEL}</option>
+              )}
+            </select>
 
             <select
               value={selectedDeviceId}
@@ -998,7 +1339,7 @@ export default function NetworkBackupsPage() {
               className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
             >
               <option value="ALL">Semua Perangkat</option>
-              {devices.map((d) => (
+              {visibleDevices.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name} ({d.vendor.toUpperCase()})
                 </option>
@@ -1077,8 +1418,15 @@ export default function NetworkBackupsPage() {
                     >
                       {selectedDeviceId === "ALL" && (
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            {rec.device?.name}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {rec.device?.name}
+                            </span>
+                            {rec.device?.device_group && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                {rec.device.device_group}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 font-mono">
                             {prof.shortLabel} • {rec.device?.host}
@@ -1263,6 +1611,21 @@ export default function NetworkBackupsPage() {
         onSaved={() => fetchBackupsData(true)}
         editingDevice={editingDevice}
         popSites={popSites}
+        existingGroups={groupSummary.namedGroups}
+        defaultGroup={selectedGroup}
+      />
+
+      <DeviceGroupModal
+        isOpen={showGroupModal}
+        onClose={() => setShowGroupModal(false)}
+        onSaved={(msg) => {
+          if (msg) showToast("success", msg);
+          fetchBackupsData(true);
+        }}
+        devices={devices}
+        existingGroups={groupSummary.namedGroups}
+        initialTab={groupModalTab}
+        initialGroupName={groupModalPreset}
       />
 
       {isAdmin && (

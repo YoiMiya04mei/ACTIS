@@ -15,8 +15,14 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Layers,
 } from "lucide-react";
 import { NetworkVendor, VENDOR_PROFILES } from "@/lib/backupVendorProfiles";
+import {
+  DEFAULT_DEVICE_GROUP_SUGGESTIONS,
+  normalizeDeviceGroupName,
+  UNGROUPED_GROUP_KEY,
+} from "@/lib/backupGroupUtils";
 
 interface PopSiteOption {
   id: string;
@@ -32,6 +38,8 @@ interface DeviceFormModalProps {
   onSaved: () => void;
   editingDevice?: any | null;
   popSites: PopSiteOption[];
+  existingGroups?: string[];
+  defaultGroup?: string;
 }
 
 export function DeviceFormModal({
@@ -40,6 +48,8 @@ export function DeviceFormModal({
   onSaved,
   editingDevice,
   popSites,
+  existingGroups = [],
+  defaultGroup,
 }: DeviceFormModalProps) {
   const isEditing = Boolean(editingDevice?.id);
 
@@ -48,6 +58,7 @@ export function DeviceFormModal({
   const [port, setPort] = useState("22");
   const [vendor, setVendor] = useState<NetworkVendor>("mikrotik");
   const [platform, setPlatform] = useState("");
+  const [deviceGroup, setDeviceGroup] = useState("");
   const [protocol, setProtocol] = useState<"ssh" | "manual">("ssh");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -83,6 +94,7 @@ export function DeviceFormModal({
       setPort(String(editingDevice.port || 22));
       setVendor(VENDOR_PROFILES[v] ? v : "custom");
       setPlatform(editingDevice.platform || "");
+      setDeviceGroup(editingDevice.device_group || "");
       setProtocol(editingDevice.protocol === "manual" ? "manual" : "ssh");
       setUsername(editingDevice.username || "");
       setPassword("");
@@ -107,6 +119,11 @@ export function DeviceFormModal({
       setPort(String(def.defaultPort));
       setVendor("mikrotik");
       setPlatform(def.platforms[0]?.label || "");
+      setDeviceGroup(
+        defaultGroup && defaultGroup !== "ALL" && defaultGroup !== UNGROUPED_GROUP_KEY
+          ? defaultGroup
+          : ""
+      );
       setProtocol("ssh");
       setUsername("");
       setPassword("");
@@ -123,11 +140,19 @@ export function DeviceFormModal({
       setRetentionCount("30");
       setGdriveSyncEnabled(true);
     }
-  }, [isOpen, editingDevice]);
+  }, [isOpen, editingDevice, defaultGroup]);
 
   if (!isOpen) return null;
 
   const activeProfile = VENDOR_PROFILES[vendor] || VENDOR_PROFILES.custom;
+  const groupSuggestions = Array.from(
+    new Map(
+      [...existingGroups, ...DEFAULT_DEVICE_GROUP_SUGGESTIONS]
+        .map((g) => normalizeDeviceGroupName(g))
+        .filter((g): g is string => Boolean(g))
+        .map((g) => [g.toLowerCase(), g])
+    ).values()
+  );
 
   const handleVendorChange = (nextVendor: NetworkVendor) => {
     setVendor(nextVendor);
@@ -211,6 +236,7 @@ export function DeviceFormModal({
         port: parseInt(port, 10) || 22,
         vendor,
         platform,
+        device_group: normalizeDeviceGroupName(deviceGroup),
         protocol,
         username,
         pre_command: preCommand,
@@ -403,6 +429,62 @@ export function DeviceFormModal({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Group Perangkat */}
+          <div className="p-3.5 rounded-2xl border border-indigo-100 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center space-x-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Group Perangkat (Opsional)</span>
+              </label>
+              {deviceGroup.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setDeviceGroup("")}
+                  className="text-[11px] font-bold text-slate-500 hover:text-rose-600"
+                >
+                  Kosongkan Group
+                </button>
+              )}
+            </div>
+
+            <input
+              type="text"
+              list="backup-device-group-datalist"
+              value={deviceGroup}
+              onChange={(e) => setDeviceGroup(e.target.value)}
+              placeholder="Contoh: Core / Backbone, POP Sukabumi, Enterprise, OLT / Access..."
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+            />
+            <datalist id="backup-device-group-datalist">
+              {groupSuggestions.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {groupSuggestions.map((g) => {
+                const isSelected = deviceGroup.trim().toLowerCase() === g.toLowerCase();
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setDeviceGroup(isSelected ? "" : g)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                      isSelected
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                    }`}
+                  >
+                    {g}
+                  </button>
+                );
+              })}
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1">
+                Digunakan untuk pengelompokan daftar perangkat &amp; backup per group.
+              </span>
             </div>
           </div>
 

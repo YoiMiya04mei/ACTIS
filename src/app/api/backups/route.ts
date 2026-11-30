@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireBackupAuth } from "@/lib/backupAuth";
+import { requireBackupAuth, getClientIp } from "@/lib/backupAuth";
 import { serializeDeviceSafe } from "@/lib/backupSerializer";
 import {
   ensureBackupSchedulerStarted,
@@ -8,6 +8,13 @@ import {
   runScheduledBackupsTick,
 } from "@/lib/backupSchedulerService";
 import { getGDrivePublicConfig, syncBackupRecordToGDrive } from "@/lib/gdriveSyncService";
+import {
+  formatDeviceGroupLabel,
+  normalizeDeviceGroupName,
+  summarizeDeviceGroups,
+  UNGROUPED_GROUP_KEY,
+} from "@/lib/backupGroupUtils";
+import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 
 export async function GET(request: NextRequest) {
   const auth = await requireBackupAuth(request);
@@ -18,6 +25,7 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const deviceId = searchParams.get("deviceId") || "";
+    const group = (searchParams.get("group") || "").trim();
     const vendor = searchParams.get("vendor") || "";
     const backupType = searchParams.get("backupType") || "";
     const status = searchParams.get("status") || "";
@@ -44,16 +52,38 @@ export async function GET(request: NextRequest) {
     if (backupType && backupType !== "ALL") backupWhere.backup_type = backupType;
     if (status && status !== "ALL") backupWhere.status = status;
     if (gdriveStatus && gdriveStatus !== "ALL") backupWhere.gdrive_status = gdriveStatus;
+
+    const andFilters: any[] = [];
     if (vendor && vendor !== "ALL") {
-      backupWhere.device = { vendor };
+      andFilters.push({ device: { vendor } });
+    }
+    if (group && group !== "ALL") {
+      if (group === UNGROUPED_GROUP_KEY) {
+        andFilters.push({
+          OR: [{ device: { device_group: null } }, { device: { device_group: "" } }],
+        });
+      } else {
+        const normalizedGroup = normalizeDeviceGroupName(group);
+        if (normalizedGroup) {
+          andFilters.push({
+            device: { device_group: { equals: normalizedGroup, mode: "insensitive" } },
+          });
+        }
+      }
     }
     if (search) {
-      backupWhere.OR = [
-        { command_used: { contains: search, mode: "insensitive" } },
-        { triggered_by: { contains: search, mode: "insensitive" } },
-        { device: { name: { contains: search, mode: "insensitive" } } },
-        { device: { host: { contains: search, mode: "insensitive" } } },
-      ];
+      andFilters.push({
+        OR: [
+          { command_used: { contains: search, mode: "insensitive" } },
+          { triggered_by: { contains: search, mode: "insensitive" } },
+          { device: { name: { contains: search, mode: "insensitive" } } },
+          { device: { host: { contains: search, mode: "insensitive" } } },
+          { device: { device_group: { contains: search, mode: "insensitive" } } },
+        ],
+      });
+    }
+    if (andFilters.length > 0) {
+      backupWhere.AND = andFilters;
     }
 
     const [backups, totalBackupsCount, syncedCount, failedGDriveCount, pendingGDriveCount, popSites] =
@@ -89,6 +119,7 @@ export async function GET(request: NextRequest) {
                 host: true,
                 vendor: true,
                 platform: true,
+                device_group: true,
               },
             },
           },
@@ -105,12 +136,14 @@ export async function GET(request: NextRequest) {
       ]);
 
     const devices = devicesRaw.map((d) => serializeDeviceSafe(d, globalSettings));
+    const groupSummary = summarizeDeviceGroups(devices);
 
     return NextResponse.json({
       success: true,
       data: {
         summary: {
           total_devices: devices.length,
+          total_groups: groupSummary.namedGroups.length,
           active_auto_devices: devices.filter((d) => d.auto_backup_enabled && d.protocol === "ssh").length,
           success_devices: devices.filter((d) => d.last_status === "SUCCESS").length,
           failed_devices: devices.filter((d) => d.last_status === "FAILED").length,
@@ -126,6 +159,8 @@ export async function GET(request: NextRequest) {
           is_configured: gdriveConfig.is_configured,
           folder_per_device: gdriveConfig.folder_per_device,
         },
+        groups: groupSummary.groups,
+        named_groups: groupSummary.namedGroups,
         devices,
         backups,
         popSites,
@@ -149,11 +184,100 @@ export async function POST(request: NextRequest) {
     const { action } = body;
 
     if (action === "backup_all") {
-      const summary = await runScheduledBackupsTick(true, auth.user.nama);
+      const groupFilter =
+        typeof body.group === "string" && body.group.trim() ? body.group.trim() : null;
+      const summary = await runScheduledBackupsTick(true, auth.user.nama, groupFilter);
+      const groupScopeText =
+        groupFilter && groupFilter !== "ALL"
+          ? ` (Group: ${formatDeviceGroupLabel(groupFilter)})`
+          : "";
       return NextResponse.json({
         success: true,
-        message: `Backup batch selesai: ${summary.succeeded} berhasil, ${summary.failed} gagal dari ${summary.executed} perangkat SSH.`,
+        message: `Backup batch${groupScopeText} selesai: ${summary.succeeded} berhasil, ${summary.failed} gagal dari ${summary.executed} perangkat SSH.`,
         data: summary,
+      });
+    }
+
+    if (action === "assign_group") {
+      const deviceIds = Array.isArray(body.deviceIds)
+        ? body.deviceIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
+        : [];
+      if (deviceIds.length === 0) {
+        return NextResponse.json(
+          { success: false, error: "Pilih minimal satu perangkat yang ingin dimasukkan ke group." },
+          { status: 400 }
+        );
+      }
+
+      const normalizedGroup = normalizeDeviceGroupName(body.groupName);
+      const updated = await prisma.networkDevice.updateMany({
+        where: { id: { in: deviceIds } },
+        data: { device_group: normalizedGroup },
+      });
+
+      const targetLabel = formatDeviceGroupLabel(normalizedGroup);
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: getClientIp(request),
+        tipe: "UPDATE_DATA",
+        aktifitas: normalizedGroup
+          ? `Mengelompokkan ${updated.count} perangkat backup ke group '${targetLabel}'`
+          : `Mengeluarkan ${updated.count} perangkat backup ke 'Tanpa Group'`,
+        user_agent: parseUserAgent(request.headers.get("user-agent")),
+      }).catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        message: normalizedGroup
+          ? `${updated.count} perangkat berhasil dimasukkan ke group '${targetLabel}'.`
+          : `${updated.count} perangkat dipindahkan ke 'Tanpa Group'.`,
+        data: { updated: updated.count, group: normalizedGroup },
+      });
+    }
+
+    if (action === "rename_group") {
+      const oldGroupRaw = typeof body.oldGroup === "string" ? body.oldGroup.trim() : "";
+      if (!oldGroupRaw) {
+        return NextResponse.json(
+          { success: false, error: "Group asal wajib dipilih." },
+          { status: 400 }
+        );
+      }
+
+      const newNormalized = normalizeDeviceGroupName(body.newGroup);
+      const fromUngrouped = oldGroupRaw === UNGROUPED_GROUP_KEY;
+      const oldNormalized = fromUngrouped ? null : normalizeDeviceGroupName(oldGroupRaw);
+
+      if (!fromUngrouped && !oldNormalized) {
+        return NextResponse.json(
+          { success: false, error: "Nama group asal tidak valid." },
+          { status: 400 }
+        );
+      }
+
+      const updated = await prisma.networkDevice.updateMany({
+        where: fromUngrouped
+          ? { OR: [{ device_group: null }, { device_group: "" }] }
+          : { device_group: { equals: oldNormalized!, mode: "insensitive" } },
+        data: { device_group: newNormalized },
+      });
+
+      const oldLabel = fromUngrouped ? formatDeviceGroupLabel(null) : oldNormalized!;
+      const newLabel = formatDeviceGroupLabel(newNormalized);
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: getClientIp(request),
+        tipe: "UPDATE_DATA",
+        aktifitas: `Mengubah pengelompokan backup '${oldLabel}' -> '${newLabel}' (${updated.count} perangkat)`,
+        user_agent: parseUserAgent(request.headers.get("user-agent")),
+      }).catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        message: `${updated.count} perangkat di group '${oldLabel}' diperbarui ke '${newLabel}'.`,
+        data: { updated: updated.count, group: newNormalized },
       });
     }
 

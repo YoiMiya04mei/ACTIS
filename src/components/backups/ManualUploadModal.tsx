@@ -128,7 +128,7 @@ export function ManualUploadModal({
               {devices.length === 0 && <option value="">Belum ada perangkat terdaftar</option>}
               {devices.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} ({d.vendor.toUpperCase()} — {d.host})
+                  {d.name}{d.device_group ? ` [${d.device_group}]` : ""} ({d.vendor.toUpperCase()} — {d.host})
                 </option>
               ))}
             </select>

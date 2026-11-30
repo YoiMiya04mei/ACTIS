@@ -8,6 +8,7 @@ import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { serializeDeviceSafe } from "@/lib/backupSerializer";
 import { getBackupGlobalSettings } from "@/lib/backupSchedulerService";
 import { isRestrictedNetworkTarget } from "@/lib/security";
+import { normalizeDeviceGroupName } from "@/lib/backupGroupUtils";
 
 export async function POST(request: NextRequest) {
   const auth = await requireBackupAuth(request);
@@ -99,6 +100,7 @@ export async function POST(request: NextRequest) {
         port,
         vendor,
         platform: body.platform ? String(body.platform).trim() : null,
+        device_group: normalizeDeviceGroupName(body.device_group),
         protocol,
         username: body.username ? String(body.username).trim() : null,
         password_enc: body.password ? encryptSecret(String(body.password)) : null,

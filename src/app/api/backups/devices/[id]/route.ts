@@ -7,6 +7,7 @@ import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { serializeDeviceSafe } from "@/lib/backupSerializer";
 import { getBackupGlobalSettings } from "@/lib/backupSchedulerService";
 import { isRestrictedNetworkTarget } from "@/lib/security";
+import { normalizeDeviceGroupName } from "@/lib/backupGroupUtils";
 
 function resolveSecretUpdate(incoming: unknown, existing: string | null): string | null {
   if (incoming === undefined) return existing;
@@ -62,6 +63,10 @@ export async function PATCH(
             : existing.port,
         vendor: body.vendor !== undefined ? String(body.vendor).toLowerCase() : existing.vendor,
         platform: body.platform !== undefined ? (body.platform ? String(body.platform).trim() : null) : existing.platform,
+        device_group:
+          body.device_group !== undefined
+            ? normalizeDeviceGroupName(body.device_group)
+            : existing.device_group,
         protocol,
         username: body.username !== undefined ? (body.username ? String(body.username).trim() : null) : existing.username,
         password_enc: body.clear_password

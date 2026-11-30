@@ -1,4 +1,5 @@
 import { computeNextBackupAt } from "@/lib/backupSchedulerService";
+import { normalizeDeviceGroupName } from "@/lib/backupGroupUtils";
 
 export function serializeDeviceSafe(device: any, globalSettings: any) {
   return {
@@ -8,6 +9,7 @@ export function serializeDeviceSafe(device: any, globalSettings: any) {
     port: device.port,
     vendor: device.vendor,
     platform: device.platform,
+    device_group: normalizeDeviceGroupName(device.device_group),
     protocol: device.protocol,
     username: device.username,
     has_password: Boolean(device.password_enc),

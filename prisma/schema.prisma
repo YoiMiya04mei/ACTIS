@@ -295,6 +295,7 @@ model NetworkDevice {
   port                Int       @default(22)
   vendor              String    @default("mikrotik") // mikrotik, cisco, juniper, huawei, custom
   platform            String?
+  device_group        String?   // Opsional pengelompokan perangkat (misal: Core, POP, Enterprise, OLT)
   protocol            String    @default("ssh") // ssh, manual
   username            String?
   password_enc        String?
@@ -321,6 +322,7 @@ model NetworkDevice {
   backups NetworkConfigBackup[]
 
   @@index([vendor])
+  @@index([device_group])
   @@index([auto_backup_enabled])
   @@map("network_devices")
 }
