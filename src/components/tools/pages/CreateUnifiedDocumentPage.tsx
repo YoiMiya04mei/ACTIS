@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, ClipboardList, FileText, UserCheck, Clock, PackageCheck, CreditCard } from 'lucide-react';
+import { AlertCircle, ClipboardList, FileText, PackageCheck, CreditCard } from 'lucide-react';
 import type { ActiveTab, RFODocument, RFOTemplate } from '@/types/rfo';
 import type { SuratTugasDocument, SuratTugasTemplate } from '@/types/suratTugas';
 import type { BeritaAcaraDocument, BeritaAcaraTemplate } from '@/types/beritaAcara';
@@ -7,7 +7,6 @@ import type { PermitBarangDocument, PermitBarangTemplate } from '@/types/permitB
 import type { BankPaymentVoucherDocument } from '@/types/bankPaymentVoucher';
 import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
-import { formatIndonesianDateOnly } from '@/utils/dateFormatter';
 
 import { CreateRFOPage } from './CreateRFOPage';
 import { CreateSuratTugasPage } from './CreateSuratTugasPage';
@@ -62,14 +61,6 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
   addToast,
   currentUser,
 }) => {
-  const isEditingExisting = Boolean(
-    editingRFO?.id ||
-      editingSuratTugas?.id ||
-      editingBeritaAcara?.id ||
-      editingPermitBarang?.id ||
-      editingBankPaymentVoucher?.id
-  );
-
   return (
     <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-slate-50">
       {/* Top Document Type Selector Header Bar */}
@@ -153,21 +144,6 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
               <span className="sm:hidden">Payment Voucher</span>
               <span className="hidden sm:inline">Payment Voucher</span>
             </button>
-          </div>
-        </div>
-
-        {/* Author & Creation Date Indicator */}
-        <div className="flex items-center gap-2 text-xs shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
-            <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>
-              {isEditingExisting ? 'Diedit:' : 'Dibuat:'}{' '}
-              <strong className="text-slate-900 font-bold">{currentUser?.name || 'Staff NOC'}</strong>
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
-            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span className="font-mono font-bold text-slate-900 text-[11px] sm:text-xs">{formatIndonesianDateOnly(new Date())}</span>
           </div>
         </div>
       </div>

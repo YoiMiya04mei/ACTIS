@@ -4,6 +4,17 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.51",
+      "date": "2026-11-30T10:55:13+07:00",
+      "title": "Hilangkan Indikator Pembuat dan Tanggal di Header Pembuatan Dokumen",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Menghapus badge indikator Dibuat/Diedit beserta tanggal dari bar atas pilihan jenis dokumen (CreateUnifiedDocumentPage) agar area selector dokumen lebih ringkas"
+        }
+      ]
+    },
+    {
       "version": "1.2.50",
       "date": "2026-11-30T09:43:37+07:00",
       "title": "Ubah Default Rincian Transaksi Bank Payment Voucher Menjadi 1 Baris",
