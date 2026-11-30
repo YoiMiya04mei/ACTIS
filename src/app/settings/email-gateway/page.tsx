@@ -20,6 +20,7 @@ import {
   FileText,
   Loader2,
   Trash2,
+  Inbox,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { resolveDefaultLandingHref } from "@/lib/accessLevels";
@@ -387,6 +388,13 @@ export default function EmailGatewaySettingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link
+            href="/email-inbox"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold text-indigo-700 dark:text-indigo-200"
+          >
+            <Inbox className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>Kotak Masuk Terpusat</span>
+          </Link>
           <Link
             href="/tools/documents"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"

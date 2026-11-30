@@ -907,5 +907,103 @@ model SharedDocumentEntry {
   @@map("shared_document_entries")
 }
 
+// ============================================================================
+// CENTRALIZED MULTI-ACCOUNT EMAIL INBOX (IMAP RECEPTION)
+// ============================================================================
+
+model EmailInboxAccount {
+  id                       String          @id @default(uuid())
+  label                    String
+  email_address            String
+  owner_name               String?
+  provider_preset          String          @default("custom") // gmail, office365, cpanel, zimbra, custom
+  imap_host                String
+  imap_port                Int             @default(993)
+  imap_encryption          String          @default("ssl") // ssl, tls, none
+  imap_reject_unauthorized Boolean         @default(true)
+  username                 String
+  password_enc             String          @db.Text
+  folder_name              String          @default("INBOX")
+  color_tag                String          @default("blue")
+  is_active                Boolean         @default(true)
+  auto_sync_enabled        Boolean         @default(true)
+  sync_interval_minutes    Int             @default(5)
+  initial_fetch_limit      Int             @default(50)
+  last_uid                 BigInt          @default(0)
+  last_uid_validity        BigInt?
+  last_sync_at             DateTime?
+  last_sync_status         String          @default("IDLE") // IDLE, SYNCING, SUCCESS, FAILED
+  last_sync_error          String?         @db.Text
+  total_synced             Int             @default(0)
+  created_by               String?
+  created_at               DateTime        @default(now())
+  updated_at               DateTime        @default(now()) @updatedAt
+
+  messages                 ReceivedEmail[]
+
+  @@unique([email_address, imap_host, username])
+  @@index([is_active])
+  @@index([email_address])
+  @@map("email_inbox_accounts")
+}
+
+model ReceivedEmail {
+  id                 String                    @id @default(uuid())
+  account_id         String
+  account            EmailInboxAccount         @relation(fields: [account_id], references: [id], onDelete: Cascade)
+  imap_uid           BigInt
+  uid_validity       BigInt                    @default(0)
+  folder_name        String                    @default("INBOX")
+  message_id_header  String?
+  in_reply_to        String?
+  subject            String                    @default("(Tanpa Subjek)")
+  from_name          String?
+  from_email         String
+  from_raw           String                    @db.Text
+  to_addresses       String                    @default("[]") @db.Text
+  cc_addresses       String                    @default("[]") @db.Text
+  reply_to_addresses String                    @default("[]") @db.Text
+  delivered_to       String?
+  recipient_summary  String                    @default("") @db.Text
+  snippet            String                    @default("") @db.Text
+  text_body          String?                   @db.Text
+  html_body_safe     String?                   @db.Text
+  attachment_count   Int                       @default(0)
+  has_attachments    Boolean                   @default(false)
+  is_read            Boolean                   @default(false)
+  is_starred         Boolean                   @default(false)
+  received_at        DateTime
+  synced_at          DateTime                  @default(now())
+  read_by            String?
+  read_at            DateTime?
+
+  attachments        ReceivedEmailAttachment[]
+
+  @@unique([account_id, folder_name, uid_validity, imap_uid])
+  @@index([received_at])
+  @@index([account_id, received_at])
+  @@index([from_email])
+  @@index([is_read, received_at])
+  @@index([is_starred, received_at])
+  @@map("received_emails")
+}
+
+model ReceivedEmailAttachment {
+  id                  String        @id @default(uuid())
+  email_id            String
+  email               ReceivedEmail @relation(fields: [email_id], references: [id], onDelete: Cascade)
+  filename            String
+  content_type        String        @default("application/octet-stream")
+  size_bytes          Int           @default(0)
+  content_id          String?
+  content_disposition String?
+  content_bytes       Bytes?
+  storage_omitted     Boolean       @default(false)
+
+  @@index([email_id])
+  @@map("received_email_attachments")
+}
+
+
 
 

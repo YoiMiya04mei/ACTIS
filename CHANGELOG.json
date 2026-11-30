@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.53",
+      "date": "2026-11-30T16:39:20+07:00",
+      "title": "Centralized Multi-Account Email Inbox (IMAP Reception)",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan halaman Penerimaan Email Terpusat (/email-inbox) dengan manajemen banyak akun login email IMAP terenkripsi AES-256-GCM"
+        },
+        {
+          "type": "feat",
+          "text": "Tampilkan identitas lengkap pengirim (Dari siapa saja), akun login penerima (Oleh akun siapa & PIC), serta Rekap Pengirim & Penerima"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan fitur Sinkronisasi IMAP otomatis/manual, reader HTML ter-sanitasi (sandbox iframe), unduh lampiran, dan balas cepat via Email Gateway"
+        },
+        {
+          "type": "improve",
+          "text": "Tambahkan izin menu email_inbox pada Level Akses dan navigasi Sidebar di Integrasi & Sistem"
+        }
+      ]
+    },
+    {
       "version": "1.2.52",
       "date": "2026-11-30T13:24:16+07:00",
       "title": "Backup Config Device Grouping & Batch Group Operations",

@@ -44,6 +44,7 @@ export type MenuAccessKey =
   | "settings_users"
   | "settings_access_levels"
   | "settings_email_gateway"
+  | "email_inbox"
   | "logs"
   | "admin_updates";
 
@@ -196,6 +197,12 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
         key: "settings_access_levels",
         label: "Level Akses",
         href: "/settings/access-levels",
+        adminLocked: true,
+      },
+      {
+        key: "email_inbox",
+        label: "Kotak Masuk Email",
+        href: "/email-inbox",
         adminLocked: true,
       },
       {
@@ -594,6 +601,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
   }
   if (clean.startsWith("/settings/access-levels")) return "settings_access_levels";
   if (clean.startsWith("/settings/email-gateway")) return "settings_email_gateway";
+  if (clean.startsWith("/email-inbox")) return "email_inbox";
   if (clean.startsWith("/settings/users")) return "settings_users";
 
   return null;
