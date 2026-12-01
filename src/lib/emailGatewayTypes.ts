@@ -3,7 +3,8 @@ export type DocumentEmailCategory =
   | "surat-tugas"
   | "berita-acara"
   | "permit-barang"
-  | "bank-voucher";
+  | "bank-voucher"
+  | "kas-finance";
 
 export type EmailEncryptionMode = "tls" | "ssl" | "none";
 
@@ -66,6 +67,7 @@ export const DOCUMENT_CATEGORY_LABELS: Record<DocumentEmailCategory, string> = {
   "berita-acara": "Berita Acara Visit",
   "permit-barang": "Permit Keluar / Masuk Barang",
   "bank-voucher": "Bank Payment Voucher",
+  "kas-finance": "Kas Finance (Pengeluaran Kas)",
 };
 
 export const DEFAULT_CATEGORY_EMAIL_TEMPLATES: Record<
@@ -112,6 +114,14 @@ export const DEFAULT_CATEGORY_EMAIL_TEMPLATES: Record<
       "Mohon dapat diproses sesuai prosedur persetujuan keuangan dan konfirmasi apabila pembayaran telah direalisasikan.",
     defaultRecipients: "",
   },
+  "kas-finance": {
+    subjectPrefix: "[Pengeluaran Kas]",
+    explanationIntro:
+      "Bersama email ini kami sampaikan dokumen Pengeluaran Kas Finance (Cash) sebagai laporan pengajuan serta rincian penggunaan dana kas tunai operasional yang terlampir.",
+    closingNote:
+      "Mohon dapat ditinjau dan diproses sesuai prosedur persetujuan kas finance serta diarsipkan sebagai bukti transaksi pengeluaran kas.",
+    defaultRecipients: "",
+  },
 };
 
 export const DOCUMENT_EMAIL_CATEGORIES: readonly DocumentEmailCategory[] = [
@@ -120,6 +130,7 @@ export const DOCUMENT_EMAIL_CATEGORIES: readonly DocumentEmailCategory[] = [
   "berita-acara",
   "permit-barang",
   "bank-voucher",
+  "kas-finance",
 ] as const;
 
 const EMAIL_ADDRESS_REGEX =

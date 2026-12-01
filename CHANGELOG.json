@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.56",
+      "date": "2026-12-01T16:23:45+07:00",
+      "title": "Kas Finance (Pengeluaran Kas / Cash) Document Generator",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan form Kas Finance (Cash / PENGELUARAN KAS) pada Generator Dokumen (/tools/documents) dengan preview A4, penomoran otomatis VO-/BulanRomawi/Tahun, perhitungan Total & Terbilang otomatis, serta default 1 baris rincian transaksi"
+        },
+        {
+          "type": "feat",
+          "text": "Sesuaikan format dokumen PDF, Cetak, dan Excel (.xlsx) dengan template resmi PENGELUARAN KAS tanpa blok rekening bank serta pengesahan Prepared by (TTD Canvas/Upload) dan pejabat Approved/Processed (Putri Puspita)/Recorded/Acknowledged"
+        },
+        {
+          "type": "feat",
+          "text": "Integrasikan Kas Finance ke pusat Arsip & Riwayat Dokumen (/tools/documents/history), Shared Document Store, salin WhatsApp, serta kategori Redaksi & Email Gateway ([Pengeluaran Kas])"
+        },
+        {
+          "type": "improve",
+          "text": "Tambahkan isolasi light paper .kas-finance-container pada CSS dan PDFService agar ekspor PDF A4 tetap tajam di mode gelap maupun terang"
+        }
+      ]
+    },
+    {
       "version": "1.2.55",
       "date": "2026-12-01T14:44:42+07:00",
       "title": "Unified Thunderbird Email Hub, Multi-Sender SMTP & Google Drive Email Archive",

@@ -64,11 +64,13 @@ export class PDFService {
             !paperElement.classList.contains('permit-barang-page') &&
             !paperElement.classList.contains('bank-voucher-container') &&
             !paperElement.classList.contains('bank-voucher-page') &&
+            !paperElement.classList.contains('kas-finance-container') &&
+            !paperElement.classList.contains('kas-finance-page') &&
             !paperElement.classList.contains('form-barang-container') &&
             !paperElement.classList.contains('form-barang-page')
           ) {
             const found = paperElement.querySelector<HTMLElement>(
-              '.rfo-document-container, .surat-tugas-container, .berita-acara-page, .berita-acara-single-page, .permit-barang-container, .permit-barang-page, .bank-voucher-container, .bank-voucher-page, .form-barang-container, .form-barang-page'
+              '.rfo-document-container, .surat-tugas-container, .berita-acara-page, .berita-acara-single-page, .permit-barang-container, .permit-barang-page, .bank-voucher-container, .bank-voucher-page, .kas-finance-container, .kas-finance-page, .form-barang-container, .form-barang-page'
             );
             if (found) {
               paperElement = found;

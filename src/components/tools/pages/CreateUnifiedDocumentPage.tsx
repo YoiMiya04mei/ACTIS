@@ -1,10 +1,11 @@
 import React from 'react';
-import { AlertCircle, ClipboardList, FileText, PackageCheck, CreditCard } from 'lucide-react';
+import { AlertCircle, ClipboardList, FileText, PackageCheck, CreditCard, Banknote } from 'lucide-react';
 import type { ActiveTab, RFODocument, RFOTemplate } from '@/types/rfo';
 import type { SuratTugasDocument, SuratTugasTemplate } from '@/types/suratTugas';
 import type { BeritaAcaraDocument, BeritaAcaraTemplate } from '@/types/beritaAcara';
 import type { PermitBarangDocument, PermitBarangTemplate } from '@/types/permitBarang';
 import type { BankPaymentVoucherDocument } from '@/types/bankPaymentVoucher';
+import type { KasFinanceDocument } from '@/types/kasFinance';
 import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
 
@@ -13,9 +14,10 @@ import { CreateSuratTugasPage } from './CreateSuratTugasPage';
 import { CreateBeritaAcaraPage } from './CreateBeritaAcaraPage';
 import { CreatePermitBarangPage } from './CreatePermitBarangPage';
 import { CreateBankPaymentVoucherPage } from './CreateBankPaymentVoucherPage';
+import { CreateKasFinancePage } from './CreateKasFinancePage';
 
 interface CreateUnifiedDocumentPageProps {
-  activeTab: 'create' | 'create-st' | 'create-ba' | 'create-pm' | 'create-bpv';
+  activeTab: 'create' | 'create-st' | 'create-ba' | 'create-pm' | 'create-bpv' | 'create-kas';
   setActiveTab: (tab: ActiveTab) => void;
   // RFO Props
   template: RFOTemplate;
@@ -36,6 +38,9 @@ interface CreateUnifiedDocumentPageProps {
   // Bank Payment Voucher Props
   editingBankPaymentVoucher?: BankPaymentVoucherDocument | null;
   onBankPaymentVoucherSaved?: () => void;
+  // Kas Finance Props
+  editingKasFinance?: KasFinanceDocument | null;
+  onKasFinanceSaved?: () => void;
   // Common
   addToast: (type: ToastMessage['type'], title: string, message?: string) => void;
   currentUser: UserAccount | null;
@@ -58,6 +63,8 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
   onPermitBarangSaved,
   editingBankPaymentVoucher,
   onBankPaymentVoucherSaved,
+  editingKasFinance,
+  onKasFinanceSaved,
   addToast,
   currentUser,
 }) => {
@@ -130,7 +137,7 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
               <span className="hidden sm:inline">Permit Masuk & Keluar</span>
             </button>
 
-            {/* 5. Bank Payment Voucher Switcher (Semua User) */}
+            {/* 5. Bank Payment Voucher Switcher */}
             <button
               type="button"
               onClick={() => setActiveTab('create-bpv')}
@@ -143,6 +150,21 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
               <CreditCard className={`w-3.5 h-3.5 ${activeTab === 'create-bpv' ? 'text-indigo-600' : 'text-slate-400'}`} />
               <span className="sm:hidden">Payment Voucher</span>
               <span className="hidden sm:inline">Payment Voucher</span>
+            </button>
+
+            {/* 6. Kas Finance (Cash) Switcher */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('create-kas')}
+              className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+                activeTab === 'create-kas'
+                  ? 'bg-white text-teal-700 border border-slate-200 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+              }`}
+            >
+              <Banknote className={`w-3.5 h-3.5 ${activeTab === 'create-kas' ? 'text-teal-600' : 'text-slate-400'}`} />
+              <span className="sm:hidden">Kas Finance</span>
+              <span className="hidden sm:inline">Kas Finance (Cash)</span>
             </button>
           </div>
         </div>
@@ -198,6 +220,15 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
             addToast={addToast}
             initialEditData={editingBankPaymentVoucher}
             onSaved={onBankPaymentVoucherSaved}
+            currentUser={currentUser}
+          />
+        )}
+
+        {activeTab === 'create-kas' && currentUser?.role === 'admin' && (
+          <CreateKasFinancePage
+            addToast={addToast}
+            initialEditData={editingKasFinance}
+            onSaved={onKasFinanceSaved}
             currentUser={currentUser}
           />
         )}

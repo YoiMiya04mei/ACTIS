@@ -124,6 +124,17 @@ const DOC_DIFF_GROUPS: Record<
       fields: ["approvedByName", "processedName", "recordedByName", "acknowledgedByName"],
     },
   ],
+  jdp_kas_finance_documents_v1: [
+    { label: "Nomor Voucher", fields: ["voucherNumber"] },
+    { label: "Tanggal Voucher", fields: ["voucherDate"] },
+    { label: "Pay To", fields: ["payTo"] },
+    { label: "Rincian Pengeluaran Kas & Total", fields: ["items", "totalAmount"] },
+    { label: "Prepared By / TTD", fields: ["preparedByName", "preparedBySignature"] },
+    {
+      label: "Persetujuan",
+      fields: ["approvedByName", "processedName", "recordedByName", "acknowledgedByName"],
+    },
+  ],
 };
 
 export function sanitizeEditHistory(raw: unknown): DocumentEditEntry[] {

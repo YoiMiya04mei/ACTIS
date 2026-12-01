@@ -163,6 +163,12 @@ export default function DocumentHistoryRoute() {
           onDuplicateBankPaymentVoucher={(doc) => {
             router.push(`/tools/documents?mode=duplicate&type=bank-voucher&id=${encodeURIComponent(doc.id)}`);
           }}
+          onEditKasFinance={(doc) => {
+            router.push(`/tools/documents?mode=edit&type=kas-finance&id=${encodeURIComponent(doc.id)}`);
+          }}
+          onDuplicateKasFinance={(doc) => {
+            router.push(`/tools/documents?mode=duplicate&type=kas-finance&id=${encodeURIComponent(doc.id)}`);
+          }}
           addToast={addToast}
           currentUser={toolUser}
         />

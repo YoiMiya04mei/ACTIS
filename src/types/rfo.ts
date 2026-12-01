@@ -90,6 +90,8 @@ export type ActiveTab =
   | 'templates-pm'
   | 'create-bpv'
   | 'history-bpv'
+  | 'create-kas'
+  | 'history-kas'
   | 'templates'
   | 'users'
   | 'settings'

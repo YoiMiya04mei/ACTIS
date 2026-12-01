@@ -23,8 +23,10 @@ import { DEFAULT_PERMIT_BARANG_TEMPLATE } from "@/types/permitBarang";
 import { permitBarangStorage } from "@/services/permitBarangStorage";
 import type { BankPaymentVoucherDocument } from "@/types/bankPaymentVoucher";
 import { bankPaymentVoucherStorage } from "@/services/bankPaymentVoucherStorage";
+import type { KasFinanceDocument } from "@/types/kasFinance";
+import { kasFinanceStorage } from "@/services/kasFinanceStorage";
 
-type DocTab = "create" | "create-st" | "create-ba" | "create-pm" | "create-bpv";
+type DocTab = "create" | "create-st" | "create-ba" | "create-pm" | "create-bpv" | "create-kas";
 
 interface ActiveEditMeta {
   typeLabel: string;
@@ -79,6 +81,8 @@ function DocumentsRouteContent() {
   const [editingPermitBarang, setEditingPermitBarang] = useState<PermitBarangDocument | null>(null);
   const [editingBankPaymentVoucher, setEditingBankPaymentVoucher] =
     useState<BankPaymentVoucherDocument | null>(null);
+  const [editingKasFinance, setEditingKasFinance] =
+    useState<KasFinanceDocument | null>(null);
 
   const [activeEditMeta, setActiveEditMeta] = useState<ActiveEditMeta | null>(null);
   const [resolvedParamKey, setResolvedParamKey] = useState<string>("");
@@ -98,6 +102,7 @@ function DocumentsRouteContent() {
     setEditingBeritaAcara(null);
     setEditingPermitBarang(null);
     setEditingBankPaymentVoucher(null);
+    setEditingKasFinance(null);
     setActiveEditMeta(null);
   }, []);
 
@@ -250,6 +255,30 @@ function DocumentsRouteContent() {
           if (isEditMode) {
             setActiveEditMeta({
               typeLabel: "Payment Voucher",
+              number: doc.voucherNumber || doc.id,
+              id: doc.id,
+            });
+          }
+          setResolvedParamKey(paramKey);
+          return;
+        }
+
+        if (typeParam === "kas-finance") {
+          const doc = await kasFinanceStorage.getKasById(idParam!);
+          if (cancelled) return;
+          if (!doc) {
+            addToast("error", "Dokumen Tidak Ditemukan", `Arsip Kas Finance (${idParam}) tidak ditemukan.`);
+            setResolvedParamKey("");
+            router.replace("/tools/documents");
+            return;
+          }
+          setActiveTab("create-kas");
+          setEditingKasFinance(
+            isEditMode ? doc : stripAuditAndIdentityForDuplicate(doc)
+          );
+          if (isEditMode) {
+            setActiveEditMeta({
+              typeLabel: "Kas Finance (Cash)",
               number: doc.voucherNumber || doc.id,
               id: doc.id,
             });
@@ -415,7 +444,8 @@ function DocumentsRouteContent() {
                 tab === "create-st" ||
                 tab === "create-ba" ||
                 tab === "create-pm" ||
-                tab === "create-bpv"
+                tab === "create-bpv" ||
+                tab === "create-kas"
               ) {
                 if (tab !== activeTab && paramKey) {
                   clearAllEditingStates();
@@ -474,6 +504,17 @@ function DocumentsRouteContent() {
                 Boolean(activeEditMeta || editingBankPaymentVoucher?.id),
                 "Mengedit dokumen Payment Voucher",
                 "Menerbitkan Bank Payment Voucher"
+              )
+            }
+            editingKasFinance={editingKasFinance}
+            onKasFinanceSaved={() =>
+              handleAfterDocumentSaved(
+                activeEditMeta?.number ||
+                  editingKasFinance?.voucherNumber ||
+                  "Kas Finance",
+                Boolean(activeEditMeta || editingKasFinance?.id),
+                "Mengedit dokumen Kas Finance (Cash)",
+                "Menerbitkan Voucher Pengeluaran Kas (Kas Finance)"
               )
             }
             addToast={addToast}

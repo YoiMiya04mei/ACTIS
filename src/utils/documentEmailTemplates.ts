@@ -10,6 +10,7 @@ import type { SuratTugasDocument } from "@/types/suratTugas";
 import type { BeritaAcaraDocument } from "@/types/beritaAcara";
 import type { PermitBarangDocument } from "@/types/permitBarang";
 import type { BankPaymentVoucherDocument } from "@/types/bankPaymentVoucher";
+import type { KasFinanceDocument } from "@/types/kasFinance";
 import { formatIndonesianDateOnly, formatIndonesianDateTime } from "@/utils/dateFormatter";
 import { formatRupiahFull } from "@/utils/bankPaymentVoucherUtils";
 import { generateRFOFileName } from "@/utils/slugify";
@@ -17,6 +18,7 @@ import { generateSuratTugasFileName } from "@/utils/suratTugasUtils";
 import { generateBeritaAcaraFileName } from "@/utils/beritaAcaraUtils";
 import { generatePermitBarangFileName } from "@/utils/permitBarangUtils";
 import { generateBankPaymentVoucherFileName } from "@/utils/bankPaymentVoucherUtils";
+import { generateKasFinanceFileName } from "@/utils/kasFinanceUtils";
 
 export interface DocumentEmailDraftPayload {
   category: DocumentEmailCategory;
@@ -39,6 +41,7 @@ export interface BuildDocumentEmailInput {
   beritaAcara?: BeritaAcaraDocument;
   permitBarang?: PermitBarangDocument;
   bankVoucher?: BankPaymentVoucherDocument;
+  kasFinance?: KasFinanceDocument;
   categoryTemplates?: Partial<Record<DocumentEmailCategory, CategoryEmailTemplateConfig>>;
   signatureText?: string;
 }
@@ -283,6 +286,58 @@ export function buildDocumentEmailDraft(input: BuildDocumentEmailInput): Documen
     };
   }
 
+  if (input.category === "kas-finance" && input.kasFinance) {
+    const kas = input.kasFinance;
+    const itemsList =
+      kas.items && kas.items.length > 0
+        ? kas.items.map(
+            (item, idx) =>
+              `  ${idx + 1}. ${item.description || "-"}${item.accName ? ` [${item.accName}]` : ""}: ${formatRupiahFull(
+                item.amount || 0
+              )}`
+          )
+        : ["  - (Belum ada rincian pengeluaran)"];
+
+    const lines = [
+      "Yth. Tim Finance / Approval / Penerima Terkait,",
+      "",
+      tpl.explanationIntro,
+      "",
+      "Ringkasan Pengeluaran Kas (Kas Finance):",
+      `- Nomor Voucher     : ${kas.voucherNumber || "-"}`,
+      `- Tanggal Voucher   : ${formatIndonesianDateOnly(kas.voucherDate)}`,
+      `- Dibayarkan Kepada : ${kas.payTo || "-"}`,
+      `- Total Nominal     : ${formatRupiahFull(kas.totalAmount || 0)}`,
+      `- Terbilang         : ${kas.inWord || "-"}`,
+      `- Disiapkan Oleh    : ${kas.preparedByName || "-"}`,
+      "- Rincian Pengeluaran Kas :",
+      ...itemsList,
+      "",
+      tpl.closingNote,
+      "Dokumen Pengeluaran Kas resmi terlampir pada email ini.",
+    ];
+
+    return {
+      category: "kas-finance",
+      categoryLabel,
+      documentNumber: kas.voucherNumber || "-",
+      documentTitle: `Pengeluaran Kas — ${kas.payTo || "-"}`,
+      defaultRecipients: tpl.defaultRecipients,
+      defaultSubject: `${tpl.subjectPrefix} ${kas.voucherNumber || "-"} — ${kas.payTo || "-"} (${formatRupiahFull(
+        kas.totalAmount || 0
+      )})`,
+      explanationSummary:
+        "Redaksi otomatis Kas Finance menyampaikan nominal pengeluaran kas tunai, terbilang, rincian item pengeluaran, serta persetujuan keuangan.",
+      defaultBodyText: appendSignature(
+        lines,
+        input.signatureText,
+        kas.companyName || "PT. Jembatan Data Pangrango"
+      ),
+      suggestedPdfFilename: generateKasFinanceFileName(kas, "pdf"),
+      suggestedExcelFilename: generateKasFinanceFileName(kas, "xlsx"),
+    };
+  }
+
   // Bank Payment Voucher fallback
   const bpv = input.bankVoucher!;
   const itemsList =
@@ -354,7 +409,9 @@ export function buildDocumentEmailHtmlBody(params: {
           ? "#059669"
           : params.category === "permit-barang"
             ? "#7c3aed"
-            : "#4338ca";
+            : params.category === "kas-finance"
+              ? "#0f766e"
+              : "#4338ca";
 
   const paragraphs = params.bodyText
     .split(/\n{2,}/)

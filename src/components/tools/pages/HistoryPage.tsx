@@ -22,6 +22,7 @@ import {
   Loader2,
   PackageCheck,
   CreditCard,
+  Banknote,
   FileSpreadsheet,
   History,
   Mail,
@@ -37,6 +38,7 @@ import type { SuratTugasDocument, SuratTugasTemplate } from '@/types/suratTugas'
 import type { BeritaAcaraDocument, BeritaAcaraTemplate } from '@/types/beritaAcara';
 import type { PermitBarangDocument, PermitBarangTemplate } from '@/types/permitBarang';
 import type { BankPaymentVoucherDocument } from '@/types/bankPaymentVoucher';
+import type { KasFinanceDocument } from '@/types/kasFinance';
 import type { DocumentEditEntry } from '@/types/documentAudit';
 import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
@@ -46,6 +48,7 @@ import { suratTugasStorage } from '@/services/suratTugasStorage';
 import { beritaAcaraStorage } from '@/services/beritaAcaraStorage';
 import { permitBarangStorage } from '@/services/permitBarangStorage';
 import { bankPaymentVoucherStorage } from '@/services/bankPaymentVoucherStorage';
+import { kasFinanceStorage } from '@/services/kasFinanceStorage';
 import { RFOService } from '@/services/rfoService';
 import { PDFService } from '@/services/pdfService';
 import { RFOPaperDocument } from '@/components/tools/RFOPaperDocument';
@@ -53,6 +56,7 @@ import { SuratTugasPaperDocument } from '@/components/tools/SuratTugasPaperDocum
 import { BeritaAcaraPaperDocument } from '@/components/tools/BeritaAcaraPaperDocument';
 import { PermitBarangPaperDocument } from '@/components/tools/PermitBarangPaperDocument';
 import { BankPaymentVoucherPaperDocument } from '@/components/tools/BankPaymentVoucherPaperDocument';
+import { KasFinancePaperDocument } from '@/components/tools/KasFinancePaperDocument';
 import { formatIndonesianDateOnly, formatCreationTimestamp } from '@/utils/dateFormatter';
 import {
   formatSuratTugasExecutionDate,
@@ -79,9 +83,17 @@ import {
   downloadBankPaymentVoucherExcel,
   generateBankPaymentVoucherExcelBase64,
 } from '@/services/bankPaymentVoucherExcelService';
+import {
+  generateKasFinanceWhatsAppText,
+  generateKasFinanceFileName,
+} from '@/utils/kasFinanceUtils';
+import {
+  downloadKasFinanceExcel,
+  generateKasFinanceExcelBase64,
+} from '@/services/kasFinanceExcelService';
 import { generateRFOFileName } from '@/utils/slugify';
 
-export type UnifiedDocType = 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher';
+export type UnifiedDocType = 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance';
 
 export interface UnifiedDocumentItem {
   id: string;
@@ -106,6 +118,7 @@ export interface UnifiedDocumentItem {
   rawBeritaAcara?: BeritaAcaraDocument;
   rawPermitBarang?: PermitBarangDocument;
   rawBankPaymentVoucher?: BankPaymentVoucherDocument;
+  rawKasFinance?: KasFinanceDocument;
 }
 
 function normalizeDocEditMeta(doc: {
@@ -144,9 +157,11 @@ interface HistoryPageProps {
   onDuplicatePermitBarang?: (doc: PermitBarangDocument) => void;
   onEditBankPaymentVoucher?: (doc: BankPaymentVoucherDocument) => void;
   onDuplicateBankPaymentVoucher?: (doc: BankPaymentVoucherDocument) => void;
+  onEditKasFinance?: (doc: KasFinanceDocument) => void;
+  onDuplicateKasFinance?: (doc: KasFinanceDocument) => void;
   addToast: (type: ToastMessage['type'], title: string, message?: string) => void;
   currentUser?: UserAccount | null;
-  initialTypeFilter?: 'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher';
+  initialTypeFilter?: 'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance';
 }
 
 export const HistoryPage: React.FC<HistoryPageProps> = ({
@@ -165,6 +180,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   onDuplicatePermitBarang,
   onEditBankPaymentVoucher,
   onDuplicateBankPaymentVoucher,
+  onEditKasFinance,
+  onDuplicateKasFinance,
   addToast,
   currentUser,
   initialTypeFilter = 'all',
@@ -175,10 +192,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [beritaAcaraList, setBeritaAcaraList] = useState<BeritaAcaraDocument[]>([]);
   const [permitBarangList, setPermitBarangList] = useState<PermitBarangDocument[]>([]);
   const [bankVoucherList, setBankVoucherList] = useState<BankPaymentVoucherDocument[]>([]);
+  const [kasFinanceList, setKasFinanceList] = useState<KasFinanceDocument[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   // Filters & Search
-  const [typeFilter, setTypeFilter] = useState<'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher'>(
+  const [typeFilter, setTypeFilter] = useState<'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance'>(
     initialTypeFilter
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -192,6 +210,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [selectedBeritaAcara, setSelectedBeritaAcara] = useState<BeritaAcaraDocument | null>(null);
   const [selectedPermitBarang, setSelectedPermitBarang] = useState<PermitBarangDocument | null>(null);
   const [selectedBankPaymentVoucher, setSelectedBankPaymentVoucher] = useState<BankPaymentVoucherDocument | null>(null);
+  const [selectedKasFinance, setSelectedKasFinance] = useState<KasFinanceDocument | null>(null);
   const [baModalPageTab, setBaModalPageTab] = useState<'all' | number>('all');
   const [pmModalPageTab, setPmModalPageTab] = useState<'all' | 1 | 2>('all');
 
@@ -233,6 +252,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
     if (emailTargetItem.type === 'bank-voucher' && emailTargetItem.rawBankPaymentVoucher) {
       return { category: 'bank-voucher', bankVoucher: emailTargetItem.rawBankPaymentVoucher };
+    }
+    if (emailTargetItem.type === 'kas-finance' && emailTargetItem.rawKasFinance) {
+      return { category: 'kas-finance', kasFinance: emailTargetItem.rawKasFinance };
     }
     return null;
   }, [emailTargetItem, template]);
@@ -306,6 +328,29 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           ),
         });
       }
+      if (emailTargetItem.type === 'kas-finance' && emailTargetItem.rawKasFinance) {
+        if (format === 'xlsx') {
+          const contentBase64 = await generateKasFinanceExcelBase64(
+            emailTargetItem.rawKasFinance
+          );
+          return {
+            filename: generateKasFinanceFileName(
+              emailTargetItem.rawKasFinance,
+              'xlsx'
+            ),
+            contentBase64,
+            contentType:
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          };
+        }
+        return captureDocumentPdfAttachment({
+          elementId: 'direct-export-kas-doc',
+          filename: generateKasFinanceFileName(
+            emailTargetItem.rawKasFinance,
+            'pdf'
+          ),
+        });
+      }
       return null;
     },
     [emailTargetItem]
@@ -317,18 +362,20 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const loadAllDocuments = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true);
     try {
-      const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs] = await Promise.all([
+      const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs, kasDocs] = await Promise.all([
         storageService.getAllRFOs().catch(() => []),
         suratTugasStorage.getAllSuratTugas().catch(() => []),
         beritaAcaraStorage.getAllBeritaAcara().catch(() => []),
         permitBarangStorage.getAllPermitBarang().catch(() => []),
         bankPaymentVoucherStorage.getAllVouchers().catch(() => []),
+        kasFinanceStorage.getAllKas().catch(() => []),
       ]);
       setRfos(rfoDocs);
       setSuratTugasList(stDocs);
       setBeritaAcaraList(baDocs);
       setPermitBarangList(pmDocs);
       setBankVoucherList(bpvDocs);
+      setKasFinanceList(kasDocs);
     } catch (e) {
       console.error('Failed to load documents:', e);
       if (!opts?.silent) {
@@ -457,13 +504,32 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       });
     });
 
+    // 6. Process Kas Finance (Pengeluaran Kas / Cash)
+    kasFinanceList.forEach((kas) => {
+      list.push({
+        id: kas.id,
+        type: 'kas-finance',
+        typeLabel: 'Kas Finance',
+        number: kas.voucherNumber,
+        title: `Pengeluaran Kas — ${kas.payTo}`,
+        subtitle: `Total: ${formatRupiahFull(kas.totalAmount)} • ${kas.items?.length || 0} Transaksi • Cash (Tunai)`,
+        date: formatIndonesianDateOnly(kas.voucherDate),
+        createdDate: kas.voucherDate || (kas.createdAt ? kas.createdAt.slice(0, 10) : ''),
+        createdAt: kas.createdAt || kas.voucherDate || new Date().toISOString(),
+        creator: kas.createdByName || kas.preparedByName || 'Super Admin',
+        creatorRole: kas.createdByRole || 'admin',
+        ...normalizeDocEditMeta(kas),
+        rawKasFinance: kas,
+      });
+    });
+
     // Sort
     return list.sort((a, b) => {
       const timeA = new Date(a.createdAt).getTime() || 0;
       const timeB = new Date(b.createdAt).getTime() || 0;
       return sortBy === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [rfos, suratTugasList, beritaAcaraList, permitBarangList, bankVoucherList, sortBy]);
+  }, [rfos, suratTugasList, beritaAcaraList, permitBarangList, bankVoucherList, kasFinanceList, sortBy]);
 
   // Active Edit History Modal item (keeps synced live with unifiedItems)
   const activeEditHistoryItem = useMemo(() => {
@@ -533,6 +599,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher?.voucherDate) {
           candidates.add(item.rawBankPaymentVoucher.voucherDate.slice(0, 10));
         }
+        if (item.type === 'kas-finance' && item.rawKasFinance?.voucherDate) {
+          candidates.add(item.rawKasFinance.voucherDate.slice(0, 10));
+        }
 
         if (item.createdAt) {
           candidates.add(item.createdAt.slice(0, 10));
@@ -570,6 +639,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       beritaAcara: beritaAcaraList.length,
       permitBarang: permitBarangList.length,
       bankVoucher: bankVoucherList.length,
+      kasFinance: kasFinanceList.length,
     };
   }, [
     unifiedItems.length,
@@ -578,6 +648,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     beritaAcaraList.length,
     permitBarangList.length,
     bankVoucherList.length,
+    kasFinanceList.length,
   ]);
 
   // Reset Filters
@@ -607,6 +678,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       setPmModalPageTab('all');
     } else if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
       setSelectedBankPaymentVoucher(item.rawBankPaymentVoucher);
+    } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+      setSelectedKasFinance(item.rawKasFinance);
     }
   };
 
@@ -791,6 +864,35 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             setExportingItem(null);
           }
         }, 250);
+      } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+        addToast('info', 'Membuat PDF Pengeluaran Kas...', 'Sedang merender layout dokumen.');
+        const isModalOpen = selectedKasFinance?.id === item.id;
+        if (!isModalOpen) {
+          setExportingItem(item);
+        }
+
+        setTimeout(async () => {
+          try {
+            const targetId = isModalOpen
+              ? 'history-kas-modal-doc'
+              : 'direct-export-kas-doc';
+            const element = document.getElementById(targetId);
+            if (!element) {
+              addToast('error', 'Gagal', 'Elemen dokumen tidak ditemukan.');
+              return;
+            }
+
+            const filename = generateKasFinanceFileName(item.rawKasFinance!, 'pdf');
+            await PDFService.exportSinglePagePDF(element, filename);
+            addToast('success', 'PDF Terunduh', filename);
+          } catch (e) {
+            console.error('Kas Finance PDF error:', e);
+            addToast('error', 'Gagal', 'Terjadi kesalahan saat mengekspor PDF.');
+          } finally {
+            setDownloadingId(null);
+            setExportingItem(null);
+          }
+        }, 250);
       }
     } catch {
       setDownloadingId(null);
@@ -798,14 +900,20 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
-  // Unduh Excel (.xlsx) untuk Bank Payment Voucher
+  // Unduh Excel (.xlsx) untuk Bank Payment Voucher & Kas Finance
   const handleExportExcel = async (item: UnifiedDocumentItem) => {
-    if (item.type !== 'bank-voucher' || !item.rawBankPaymentVoucher) return;
     try {
-      addToast('info', 'Membuat File Excel...', 'Sedang memproses berkas Excel...');
-      await downloadBankPaymentVoucherExcel(item.rawBankPaymentVoucher);
-      const filename = generateBankPaymentVoucherFileName(item.rawBankPaymentVoucher, 'xlsx');
-      addToast('success', 'Excel Terunduh', `${filename} berhasil digenerate persis sesuai template asli.`);
+      if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
+        addToast('info', 'Membuat File Excel...', 'Sedang memproses berkas Excel...');
+        await downloadBankPaymentVoucherExcel(item.rawBankPaymentVoucher);
+        const filename = generateBankPaymentVoucherFileName(item.rawBankPaymentVoucher, 'xlsx');
+        addToast('success', 'Excel Terunduh', `${filename} berhasil digenerate persis sesuai template asli.`);
+      } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+        addToast('info', 'Membuat File Excel...', 'Sedang memproses berkas Excel Pengeluaran Kas...');
+        await downloadKasFinanceExcel(item.rawKasFinance);
+        const filename = generateKasFinanceFileName(item.rawKasFinance, 'xlsx');
+        addToast('success', 'Excel Terunduh', `${filename} berhasil digenerate sesuai format Pengeluaran Kas.`);
+      }
     } catch (e) {
       console.error('Excel download error:', e);
       addToast('error', 'Gagal', 'Terjadi kesalahan saat memproses unduhan Excel.');
@@ -835,6 +943,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         );
       } else if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
         text = generateBankPaymentVoucherWhatsAppText(item.rawBankPaymentVoucher);
+      } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+        text = generateKasFinanceWhatsAppText(item.rawKasFinance);
       }
 
       await navigator.clipboard.writeText(text);
@@ -860,6 +970,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       onEditPermitBarang?.(item.rawPermitBarang);
     } else if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
       onEditBankPaymentVoucher?.(item.rawBankPaymentVoucher);
+    } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+      onEditKasFinance?.(item.rawKasFinance);
     }
   };
 
@@ -875,6 +987,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       onDuplicatePermitBarang?.(item.rawPermitBarang);
     } else if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
       onDuplicateBankPaymentVoucher?.(item.rawBankPaymentVoucher);
+    } else if (item.type === 'kas-finance' && item.rawKasFinance) {
+      onDuplicateKasFinance?.(item.rawKasFinance);
     }
   };
 
@@ -902,6 +1016,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         await bankPaymentVoucherStorage.deleteVoucher(id);
         setBankVoucherList((prev) => prev.filter((v) => v.id !== id));
         success = true;
+      } else if (type === 'kas-finance') {
+        await kasFinanceStorage.deleteKas(id);
+        setKasFinanceList((prev) => prev.filter((v) => v.id !== id));
+        success = true;
       }
 
       if (success) {
@@ -911,6 +1029,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         if (selectedBeritaAcara?.id === id) setSelectedBeritaAcara(null);
         if (selectedPermitBarang?.id === id) setSelectedPermitBarang(null);
         if (selectedBankPaymentVoucher?.id === id) setSelectedBankPaymentVoucher(null);
+        if (selectedKasFinance?.id === id) setSelectedKasFinance(null);
       } else {
         addToast('error', 'Gagal', 'Dokumen tidak ditemukan.');
       }
@@ -960,6 +1079,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             Payment Voucher
           </span>
         );
+      case 'kas-finance':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+            <Banknote className="w-3 h-3 text-teal-600" />
+            Kas Finance
+          </span>
+        );
     }
   };
 
@@ -986,7 +1112,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         </div>
 
         {/* 2. Interactive Document Type Filter Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 sm:gap-3">
           <button
             onClick={() => setTypeFilter('all')}
             className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
@@ -1116,6 +1242,28 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             </div>
             {typeFilter === 'bank-voucher' && (
               <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0"></span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTypeFilter('kas-finance')}
+            className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
+              typeFilter === 'kas-finance'
+                ? 'bg-white border-teal-600 shadow-xs ring-2 ring-teal-500/20'
+                : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 shadow-xs'
+            }`}
+          >
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-600 shrink-0">
+                <Banknote className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">Kas Finance</p>
+                <p className="text-base sm:text-lg font-black text-teal-700">{counts.kasFinance}</p>
+              </div>
+            </div>
+            {typeFilter === 'kas-finance' && (
+              <span className="w-2 h-2 rounded-full bg-teal-600 shrink-0"></span>
             )}
           </button>
         </div>
@@ -1354,7 +1502,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                       <Eye className="w-4 h-4 text-blue-600" />
                     </button>
 
-                    {item.type !== 'bank-voucher' ? (
+                    {item.type !== 'bank-voucher' && (
                       <button
                         onClick={() => handleDownloadPDF(item)}
                         disabled={downloadingId === item.id}
@@ -1367,7 +1515,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           <FileDown className="w-4 h-4 text-slate-700" />
                         )}
                       </button>
-                    ) : (
+                    )}
+
+                    {(item.type === 'bank-voucher' || item.type === 'kas-finance') && (
                       <button
                         onClick={() => handleExportExcel(item)}
                         className="p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-xs transition-colors cursor-pointer"
@@ -2039,6 +2189,133 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         </div>
       )}
 
+      {/* ================= MODAL PREVIEW KAS FINANCE (CASH) ================= */}
+      {selectedKasFinance && (
+        <div className="print-modal fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-slate-900/80 backdrop-blur-xs overflow-y-auto">
+          <div className="print-modal-container relative bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[96vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+            {/* Modal Header */}
+            <div className="no-print px-3.5 py-2.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 bg-white shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200 shrink-0">
+                  Kas Finance
+                </span>
+                <span className="font-mono text-xs sm:text-sm text-slate-900 font-bold truncate">
+                  {selectedKasFinance.voucherNumber}
+                </span>
+                <span className="text-slate-400 hidden sm:inline">•</span>
+                <span className="text-xs text-slate-700 font-semibold truncate hidden sm:inline">
+                  {selectedKasFinance.payTo}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  onClick={() => setTimeout(() => window.print(), 100)}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-xs text-slate-700 border border-slate-200 font-medium shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  title="Cetak Pengeluaran Kas"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Cetak</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const item = unifiedItems.find((u) => u.id === selectedKasFinance.id && u.type === 'kas-finance');
+                    if (item) handleDownloadPDF(item);
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-xs text-rose-700 border border-rose-200 font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Unduh PDF"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">PDF</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const item = unifiedItems.find((u) => u.id === selectedKasFinance.id && u.type === 'kas-finance');
+                    if (item) setEmailTargetItem(item);
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-xs text-sky-700 border border-sky-200 font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Kirim Dokumen via Email Gateway"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Kirim Email</span>
+                </button>
+                <button
+                  onClick={async () => {
+                    try {
+                      addToast('info', 'Membuat Excel...', 'Sedang memproses berkas Excel...');
+                      await downloadKasFinanceExcel(selectedKasFinance);
+                      const filename = generateKasFinanceFileName(selectedKasFinance, 'xlsx');
+                      addToast('success', 'Excel Terunduh', `${filename} berhasil diunduh.`);
+                    } catch {
+                      addToast('error', 'Gagal', 'Terjadi kesalahan saat memproses Excel.');
+                    }
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs text-white font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Unduh Excel (.xlsx) Pengeluaran Kas"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ekspor Excel</span>
+                  <span className="sm:hidden font-semibold">Excel</span>
+                </button>
+                <button
+                  onClick={() => setSelectedKasFinance(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer ml-0.5 sm:ml-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Subheader */}
+            <div className="no-print px-3.5 py-2 sm:px-5 sm:py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] sm:text-xs text-slate-600 shrink-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="flex items-center gap-1.5 text-teal-700 font-medium">
+                  <Clock className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                  <span>Dibuat: <strong className="text-slate-900 font-semibold">{formatCreationTimestamp(selectedKasFinance.createdAt)}</strong></span>
+                </span>
+                <span className="text-slate-300 hidden sm:inline">•</span>
+                <span className="flex items-center gap-1.5 text-slate-600">
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Disiapkan: <strong className="text-slate-900 font-semibold">{selectedKasFinance.preparedByName || selectedKasFinance.payTo}</strong></span>
+                </span>
+                {((selectedKasFinance.editHistory && selectedKasFinance.editHistory.length > 0) || selectedKasFinance.lastEditedByName) && (
+                  <>
+                    <span className="text-slate-300 hidden sm:inline">•</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditHistoryModalTarget({ id: selectedKasFinance.id, type: 'kas-finance' })}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-medium cursor-pointer transition-colors"
+                    >
+                      <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Terakhir diedit: <strong>{selectedKasFinance.lastEditedByName || selectedKasFinance.editHistory?.[0]?.editedByName || '-'}</strong>
+                        {' '}({formatCreationTimestamp(selectedKasFinance.lastEditedAt || selectedKasFinance.editHistory?.[0]?.editedAt || selectedKasFinance.updatedAt)})
+                      </span>
+                      <span className="font-bold text-amber-900">
+                        Lihat Riwayat ({selectedKasFinance.editHistory?.length || 1})
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="font-mono font-bold text-teal-900">
+                Total: {formatRupiahFull(selectedKasFinance.totalAmount)}
+              </div>
+            </div>
+
+            {/* Modal Body: A4 Paper Document */}
+            <div className="print-modal-body p-2 sm:p-4 lg:p-8 overflow-auto bg-slate-100/70 flex justify-start sm:justify-center">
+              <div id="history-kas-modal-doc" className="print-modal-doc-wrapper w-full max-w-[210mm] min-w-[210mm] sm:min-w-0 shadow-lg shadow-slate-300/60 rounded-sm">
+                <KasFinancePaperDocument
+                  doc={selectedKasFinance}
+                  id="kas-finance-paper-doc"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= EDIT HISTORY TIMELINE MODAL ================= */}
       {activeEditHistoryItem && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
@@ -2279,6 +2556,15 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 <BankPaymentVoucherPaperDocument
                   doc={offscreenDoc.rawBankPaymentVoucher}
                   id="direct-export-bpv-paper"
+                />
+              </div>
+            )}
+
+            {offscreenDoc.type === 'kas-finance' && offscreenDoc.rawKasFinance && (
+              <div id="direct-export-kas-doc" className="w-[794px]">
+                <KasFinancePaperDocument
+                  doc={offscreenDoc.rawKasFinance}
+                  id="direct-export-kas-paper"
                 />
               </div>
             )}
