@@ -6,7 +6,6 @@ import {
   Copy,
   MessageSquare,
   Calendar,
-  MapPin,
   Users,
   Plus,
   Trash2,
@@ -31,6 +30,10 @@ import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
 import { SuratTugasPaperDocument } from '@/components/tools/SuratTugasPaperDocument';
 import {
+  VisitLocationSection,
+  DEFAULT_VISIT_LOCATION,
+} from '@/components/tools/VisitLocationSection';
+import {
   SendDocumentEmailModal,
   PostSaveEmailBanner,
 } from '@/components/tools/SendDocumentEmailModal';
@@ -54,16 +57,6 @@ interface CreateSuratTugasPageProps {
   currentUser?: UserAccount | null;
 }
 
-const VISIT_LOCATION_SUGGESTIONS = [
-  'Data Center Neucentrix Karet',
-  'Data Center Cyber 1 Kuningan',
-  'Data Center IDC 3D Duren Tiga',
-  'Data Center Telkom STO Gambir',
-  'Data Center NTT Cibitung',
-  'PoP Distribusi Sukabumi Kota',
-  'PoP Distribusi Ciawi',
-];
-
 export const CreateSuratTugasPage: React.FC<CreateSuratTugasPageProps> = ({
   template,
   suratTugasTemplate,
@@ -84,7 +77,7 @@ export const CreateSuratTugasPage: React.FC<CreateSuratTugasPageProps> = ({
 
   const [startDate, setStartDate] = useState<string>(toDateInputString());
   const [endDate, setEndDate] = useState<string>(toDateInputString());
-  const [visitLocation, setVisitLocation] = useState<string>('Data Center Neucentrix Karet');
+  const [visitLocation, setVisitLocation] = useState<string>(DEFAULT_VISIT_LOCATION);
   const [openingText, setOpeningText] = useState<string>(
     initialEditData?.openingText ||
     suratTugasTemplate?.defaultOpeningText ||
@@ -402,7 +395,7 @@ export const CreateSuratTugasPage: React.FC<CreateSuratTugasPageProps> = ({
       setCreatedDate(toDateInputString());
       setStartDate(toDateInputString());
       setEndDate(toDateInputString());
-      setVisitLocation('Data Center Neucentrix Karet');
+      setVisitLocation(DEFAULT_VISIT_LOCATION);
       setPersonnel([
         {
           id: 'p-1',
@@ -675,58 +668,11 @@ export const CreateSuratTugasPage: React.FC<CreateSuratTugasPageProps> = ({
           </div>
 
           {/* SECTION 3: Lokasi Visit */}
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-600 flex items-center gap-1.5">
-                <MapPin className="w-4 h-4" /> 3. Lokasi Visit
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nama Lokasi / Data Center / Gedung <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                list="visit-location-list"
-                value={visitLocation}
-                onChange={(e) => setVisitLocation(e.target.value)}
-                placeholder="Contoh: Data Center Neucentrix Karet"
-                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 shadow-xs ${
-                  validationErrors.visitLocation
-                    ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
-                    : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
-                }`}
-              />
-              <datalist id="visit-location-list">
-                {VISIT_LOCATION_SUGGESTIONS.map((loc) => (
-                  <option key={loc} value={loc} />
-                ))}
-              </datalist>
-
-              {validationErrors.visitLocation && (
-                <p className="text-[10px] text-rose-500 mt-1 font-medium">{validationErrors.visitLocation}</p>
-              )}
-            </div>
-
-            {/* Quick Location Pills */}
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {VISIT_LOCATION_SUGGESTIONS.slice(0, 4).map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setVisitLocation(loc)}
-                  className={`text-[11px] px-2.5 py-1 rounded-full transition-colors border shadow-xs cursor-pointer ${
-                    visitLocation === loc
-                      ? 'bg-blue-50 text-blue-700 border-blue-300 font-semibold'
-                      : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  {loc}
-                </button>
-              ))}
-            </div>
-          </div>
+          <VisitLocationSection
+            value={visitLocation}
+            onChange={setVisitLocation}
+            error={validationErrors.visitLocation}
+          />
 
           {/* SECTION 4: Redaksi Paragraf Pembuka */}
           <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs space-y-3">

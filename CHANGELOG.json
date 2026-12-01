@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.57",
+      "date": "2026-12-01T16:45:37+07:00",
+      "title": "Pilihan Lokasi Visit Neucentrix pada Surat Tugas & Berita Acara",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Ganti pilihan lokasi visit pada form Buat Surat Tugas Baru dan Buat Berita Acara Baru menjadi Data Center Neucentrix Karet, Lembong, Kaliasem, dan Batam"
+        },
+        {
+          "type": "improve",
+          "text": "Ekstrak komponen bersama VisitLocationSection agar daftar lokasi dan quick-select pill konsisten antara form Surat Tugas dan Berita Acara"
+        }
+      ]
+    },
+    {
       "version": "1.2.56",
       "date": "2026-12-01T16:23:45+07:00",
       "title": "Kas Finance (Pengeluaran Kas / Cash) Document Generator",
