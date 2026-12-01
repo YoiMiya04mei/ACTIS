@@ -294,15 +294,13 @@ async function uploadFileDriveV3(params: {
   };
 }
 
-export async function uploadBackupToGDrive(input: {
-  deviceName: string;
-  vendor: string;
-  host: string;
+export async function uploadTextArtifactToGDrive(input: {
+  subfolderParts?: string[];
+  fileName: string;
   content: string;
-  createdAt: Date;
-  lineCount: number;
-  sizeBytes: number;
-  fileName?: string;
+  description?: string;
+  folderIdOverride?: string | null;
+  appsScriptMeta?: Record<string, unknown>;
 }): Promise<{
   status: "SYNCED" | "SKIPPED" | "FAILED";
   fileId?: string;
@@ -321,10 +319,10 @@ export async function uploadBackupToGDrive(input: {
     };
   }
 
-  const fileName = input.fileName || buildBackupFileName(input.deviceName, input.vendor, input.createdAt);
-  const deviceFolderName = `${input.vendor.toUpperCase()} - ${input.deviceName}`
-    .replace(/[\\/:*?"<>|]+/g, "-")
-    .trim();
+  const safeFolderParts = (input.subfolderParts || [])
+    .map((p) => p.replace(/[\\/:*?"<>|]+/g, "-").trim())
+    .filter(Boolean);
+  const targetFolderId = input.folderIdOverride?.trim() || cfg.folder_id?.trim() || "";
 
   try {
     if (cfg.method === "apps_script") {
@@ -337,18 +335,13 @@ export async function uploadBackupToGDrive(input: {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             secret,
-            folderId: cfg.folder_id || "",
-            folderPerDevice: cfg.folder_per_device,
-            deviceFolderName,
-            deviceName: input.deviceName,
-            vendor: input.vendor,
-            host: input.host,
-            fileName,
+            folderId: targetFolderId,
+            folderPerDevice: safeFolderParts.length > 0,
+            deviceFolderName: safeFolderParts.join(" - "),
+            fileName: input.fileName,
             mimeType: "text/plain",
             content: input.content,
-            lineCount: input.lineCount,
-            sizeBytes: input.sizeBytes,
-            createdAt: input.createdAt.toISOString(),
+            ...(input.appsScriptMeta || {}),
           }),
           signal: controller.signal,
           redirect: "follow",
@@ -400,17 +393,17 @@ export async function uploadBackupToGDrive(input: {
       throw new Error(`Metode Google Drive tidak dikenal: ${cfg.method}`);
     }
 
-    let targetParent = cfg.folder_id?.trim() || undefined;
-    if (cfg.folder_per_device) {
-      targetParent = await ensureDriveSubfolder(accessToken, targetParent, deviceFolderName);
+    let targetParent: string | undefined = targetFolderId || undefined;
+    for (const part of safeFolderParts) {
+      targetParent = await ensureDriveSubfolder(accessToken, targetParent, part);
     }
 
     const uploaded = await uploadFileDriveV3({
       accessToken,
       parentFolderId: targetParent,
-      fileName,
+      fileName: input.fileName,
       content: input.content,
-      description: `ACTIS Backup (${input.vendor.toUpperCase()}) ${input.deviceName} [${input.host}]`,
+      description: input.description || "ACTIS Automated Archive",
     });
 
     return {
@@ -422,9 +415,45 @@ export async function uploadBackupToGDrive(input: {
     console.error("Google Drive upload error:", err);
     return {
       status: "FAILED",
-      error: err?.message || "Gagal mengunggah backup ke Google Drive.",
+      error: err?.message || "Gagal mengunggah arsip ke Google Drive.",
     };
   }
+}
+
+export async function uploadBackupToGDrive(input: {
+  deviceName: string;
+  vendor: string;
+  host: string;
+  content: string;
+  createdAt: Date;
+  lineCount: number;
+  sizeBytes: number;
+  fileName?: string;
+}): Promise<{
+  status: "SYNCED" | "SKIPPED" | "FAILED";
+  fileId?: string;
+  fileUrl?: string;
+  error?: string;
+}> {
+  const cfg = await getGDriveStoredConfig();
+  const fileName =
+    input.fileName || buildBackupFileName(input.deviceName, input.vendor, input.createdAt);
+  const deviceFolderName = `${input.vendor.toUpperCase()} - ${input.deviceName}`;
+
+  return uploadTextArtifactToGDrive({
+    subfolderParts: cfg.folder_per_device ? [deviceFolderName] : [],
+    fileName,
+    content: input.content,
+    description: `ACTIS Backup (${input.vendor.toUpperCase()}) ${input.deviceName} [${input.host}]`,
+    appsScriptMeta: {
+      deviceName: input.deviceName,
+      vendor: input.vendor,
+      host: input.host,
+      lineCount: input.lineCount,
+      sizeBytes: input.sizeBytes,
+      createdAt: input.createdAt.toISOString(),
+    },
+  });
 }
 
 /**

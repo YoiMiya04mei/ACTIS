@@ -44,7 +44,6 @@ export type MenuAccessKey =
   | "settings_users"
   | "settings_access_levels"
   | "settings_ip_whitelist"
-  | "settings_email_gateway"
   | "email_inbox"
   | "logs"
   | "admin_updates";
@@ -208,14 +207,8 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
       },
       {
         key: "email_inbox",
-        label: "Kotak Masuk Email",
+        label: "Kotak Masuk & Email Gateway",
         href: "/email-inbox",
-        adminLocked: true,
-      },
-      {
-        key: "settings_email_gateway",
-        label: "Email Gateway (SMTP)",
-        href: "/settings/email-gateway",
         adminLocked: true,
       },
       { key: "logs", label: "Log Aplikasi", href: "/logs" },
@@ -395,7 +388,9 @@ export function normalizeRoleMenuPermissions(
     : ([] as MenuAccessKey[]);
 
   const baseList = Array.isArray(rawList)
-    ? rawList.filter((k): k is MenuAccessKey => typeof k === "string" && isValidMenuAccessKey(k))
+    ? rawList
+        .map((k) => (k === "settings_email_gateway" ? "email_inbox" : k))
+        .filter((k): k is MenuAccessKey => typeof k === "string" && isValidMenuAccessKey(k))
     : defaultList;
 
   const allowedSet = new Set<MenuAccessKey>(baseList);
@@ -608,7 +603,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
   }
   if (clean.startsWith("/settings/access-levels")) return "settings_access_levels";
   if (clean.startsWith("/settings/ip-whitelist")) return "settings_ip_whitelist";
-  if (clean.startsWith("/settings/email-gateway")) return "settings_email_gateway";
+  if (clean.startsWith("/settings/email-gateway")) return "email_inbox";
   if (clean.startsWith("/email-inbox")) return "email_inbox";
   if (clean.startsWith("/settings/users")) return "settings_users";
 

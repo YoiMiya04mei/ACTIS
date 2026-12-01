@@ -4,6 +4,33 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.55",
+      "date": "2026-12-01T14:44:42+07:00",
+      "title": "Unified Thunderbird Email Hub, Multi-Sender SMTP & Google Drive Email Archive",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Gabungkan menu Kotak Masuk Email dan Email Gateway menjadi antarmuka 3-pane bergaya Thunderbird (/email-inbox) dengan folder Kotak Masuk, Belum Dibaca, Berbintang, Terkirim (Sent), Rekap Pengirim, dan tab Redaksi & Gateway SMTP"
+        },
+        {
+          "type": "feat",
+          "text": "Pertahankan seluruh pengaturan kata-kata Redaksi & Penjelasan per Kategori Surat (RFO, Surat Tugas, Berita Acara, Permit Barang, Bank Payment Voucher) beserta template global di dalam tab terintegrasi dan alihkan rute lama /settings/email-gateway"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan konfigurasi SMTP keluar per-akun email dan pemilih Akun Pengirim Email (senderAccountId) saat mengirim surat resmi, membalas email, maupun menulis/meneruskan email baru"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan pengarsipan otomatis riwayat email masuk (Inbox) dan terkirim (Sent) ke Google Drive per akun serta sinkronisasi antrean manual dan terjadwal"
+        },
+        {
+          "type": "security",
+          "text": "Terapkan validasi anti-SSRF host SMTP per-akun, enkripsi sandi SMTP AES-256-GCM, serta sandboxing iframe untuk tampilan HTML email terkirim dan masuk"
+        }
+      ]
+    },
+    {
       "version": "1.2.54",
       "date": "2026-12-01T06:14:13+07:00",
       "title": "Login IP Whitelist Security Filter",

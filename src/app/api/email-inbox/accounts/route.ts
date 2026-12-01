@@ -7,6 +7,7 @@ import {
   testImapConnectionConfig,
   type SaveEmailAccountInput,
 } from "@/lib/emailInboxService";
+import { testAccountSmtpConnection } from "@/lib/emailGatewayService";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +45,25 @@ export async function POST(request: NextRequest) {
         { success: false, error: "Payload data akun email tidak valid." },
         { status: 400 }
       );
+    }
+
+    if (body.action === "test_smtp_connection") {
+      await testAccountSmtpConnection({
+        smtpHost: body.smtpHost || "",
+        smtpPort: body.smtpPort,
+        smtpEncryption: body.smtpEncryption,
+        smtpRejectUnauthorized: body.smtpRejectUnauthorized,
+        smtpUsername: body.smtpUsername || body.username || body.emailAddress || "",
+        smtpPassword: body.smtpPassword,
+        fallbackImapPassword: body.password,
+        fromEmail: body.emailAddress,
+        existingAccountId: body.existingAccountId,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: "Koneksi SMTP keluar berhasil diverifikasi!",
+      });
     }
 
     if (body.action === "test_connection") {

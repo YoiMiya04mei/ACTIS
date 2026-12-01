@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { requireEmailInboxAuth, getInboxClientIp } from "@/lib/emailInboxAuth";
 import { queryCentralizedEmails } from "@/lib/emailInboxService";
 import { getDocumentUserEmailGatewayStatus } from "@/lib/emailGatewayService";
+import { getEmailGDriveSettings } from "@/lib/emailGdriveSyncService";
+import { getGDrivePublicConfig } from "@/lib/gdriveSyncService";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 
 export const dynamic = "force-dynamic";
@@ -35,23 +37,26 @@ export async function GET(request: NextRequest) {
     const offset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
 
     const isAdmin = auth.user.role === "admin";
-    const [inboxData, gatewayStatus, users] = await Promise.all([
-      queryCentralizedEmails({
-        accountId,
-        sender,
-        readFilter,
-        search,
-        limit,
-        offset,
-      }),
-      getDocumentUserEmailGatewayStatus(),
-      isAdmin
-        ? prisma.user.findMany({
-            orderBy: { nama: "asc" },
-            select: { id: true, nama: true, email: true, role: true },
-          })
-        : Promise.resolve([]),
-    ]);
+    const [inboxData, gatewayStatus, emailGDriveSettings, gdrivePublic, users] =
+      await Promise.all([
+        queryCentralizedEmails({
+          accountId,
+          sender,
+          readFilter,
+          search,
+          limit,
+          offset,
+        }),
+        getDocumentUserEmailGatewayStatus(),
+        getEmailGDriveSettings(),
+        getGDrivePublicConfig(),
+        isAdmin
+          ? prisma.user.findMany({
+              orderBy: { nama: "asc" },
+              select: { id: true, nama: true, email: true, role: true },
+            })
+          : Promise.resolve([]),
+      ]);
 
     const safeAccounts = isAdmin
       ? inboxData.accounts
@@ -62,6 +67,8 @@ export async function GET(request: NextRequest) {
           ownerName: acc.ownerName,
           colorTag: acc.colorTag,
           isActive: acc.isActive,
+          isDefaultSender: acc.isDefaultSender,
+          gdriveSyncEnabled: acc.gdriveSyncEnabled,
           lastSyncAt: acc.lastSyncAt,
           lastSyncStatus: acc.lastSyncStatus,
           totalSynced: acc.totalSynced,
@@ -76,11 +83,21 @@ export async function GET(request: NextRequest) {
         data: {
           ...inboxData,
           accounts: safeAccounts,
-          gatewayStatus: {
-            enabled: gatewayStatus.enabled,
-            isConfigured: gatewayStatus.isConfigured,
-            fromEmail: gatewayStatus.fromEmail,
-            fromName: gatewayStatus.fromName,
+          gatewayStatus,
+          gdriveArchive: {
+            settings: emailGDriveSettings,
+            connection: {
+              enabled: gdrivePublic.enabled,
+              method: gdrivePublic.method,
+              isConfigured: gdrivePublic.is_configured,
+              defaultFolderId: gdrivePublic.folder_id,
+              accountHint:
+                gdrivePublic.method === "service_account"
+                  ? gdrivePublic.sa_client_email
+                  : gdrivePublic.method === "oauth2"
+                    ? gdrivePublic.oauth_client_id
+                    : gdrivePublic.apps_script_url,
+            },
           },
           actisUsers: users,
         },

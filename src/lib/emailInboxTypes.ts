@@ -34,6 +34,16 @@ export interface EmailInboxAccountPublic {
   username: string;
   hasPassword: boolean;
   passwordMasked: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpEncryption: EmailInboxEncryptionMode;
+  smtpRejectUnauthorized: boolean;
+  smtpUsername: string;
+  hasSmtpPassword: boolean;
+  smtpPasswordMasked: string;
+  smtpFromName: string;
+  isDefaultSender: boolean;
+  gdriveSyncEnabled: boolean;
   folderName: string;
   colorTag: EmailAccountColorTag;
   isActive: boolean;
@@ -89,6 +99,50 @@ export interface ReceivedEmailSummary {
   isStarred: boolean;
   receivedAt: string;
   syncedAt: string;
+  gdriveStatus: "PENDING" | "SYNCED" | "FAILED" | "SKIPPED";
+  gdriveFileId: string | null;
+  gdriveFileUrl: string | null;
+  gdriveSyncedAt: string | null;
+  gdriveError: string | null;
+}
+
+export interface SentEmailSummary {
+  id: string;
+  accountId: string | null;
+  account: {
+    id: string;
+    label: string;
+    emailAddress: string;
+    ownerName: string;
+    colorTag: EmailAccountColorTag;
+  } | null;
+  senderName: string;
+  senderEmail: string;
+  replyTo: string | null;
+  toAddresses: EmailAddressEntry[];
+  ccAddresses: EmailAddressEntry[];
+  recipientSummary: string;
+  subject: string;
+  category: string | null;
+  documentNumber: string | null;
+  snippet: string;
+  attachmentNames: string[];
+  attachmentCount: number;
+  messageId: string | null;
+  status: "SENT" | "FAILED";
+  errorMessage: string | null;
+  sentBy: string;
+  sentAt: string;
+  gdriveStatus: "PENDING" | "SYNCED" | "FAILED" | "SKIPPED";
+  gdriveFileId: string | null;
+  gdriveFileUrl: string | null;
+  gdriveSyncedAt: string | null;
+  gdriveError: string | null;
+}
+
+export interface SentEmailDetail extends SentEmailSummary {
+  bodyText: string;
+  htmlBodySafe: string | null;
 }
 
 export interface ReceivedEmailDetail extends ReceivedEmailSummary {
@@ -172,6 +226,9 @@ export const IMAP_PROVIDER_PRESETS: Array<{
   host: string;
   port: number;
   encryption: EmailInboxEncryptionMode;
+  smtpHost: string;
+  smtpPort: number;
+  smtpEncryption: EmailInboxEncryptionMode;
   hint: string;
 }> = [
   {
@@ -180,6 +237,9 @@ export const IMAP_PROVIDER_PRESETS: Array<{
     host: "imap.gmail.com",
     port: 993,
     encryption: "ssl",
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 587,
+    smtpEncryption: "tls",
     hint: "Aktifkan IMAP di Gmail & gunakan App Password (16 karakter) bila 2FA aktif.",
   },
   {
@@ -188,33 +248,58 @@ export const IMAP_PROVIDER_PRESETS: Array<{
     host: "outlook.office365.com",
     port: 993,
     encryption: "ssl",
-    hint: "Pastikan akses IMAP diizinkan pada mailbox Microsoft 365 / Exchange Online.",
+    smtpHost: "smtp.office365.com",
+    smtpPort: 587,
+    smtpEncryption: "tls",
+    hint: "Pastikan akses IMAP & Authenticated SMTP diizinkan pada mailbox Microsoft 365.",
   },
   {
     id: "cpanel",
-    label: "Webmail Corporate (SSL 993)",
+    label: "Webmail Corporate (SSL 993 / 465)",
     host: "mail.jembatandata.com",
     port: 993,
     encryption: "ssl",
-    hint: "Server email kantor (cPanel, Roundcube, Postfix/Dovecot) melalui IMAPS 993.",
+    smtpHost: "mail.jembatandata.com",
+    smtpPort: 465,
+    smtpEncryption: "ssl",
+    hint: "Server email kantor (cPanel, Roundcube, Postfix/Dovecot) IMAPS 993 & SMTPS 465.",
   },
   {
     id: "zimbra",
-    label: "Zimbra / STARTTLS (143)",
+    label: "Zimbra / STARTTLS (143 / 587)",
     host: "mail.jembatandata.com",
     port: 143,
     encryption: "tls",
-    hint: "Menggunakan port 143 dengan upgrade STARTTLS.",
+    smtpHost: "mail.jembatandata.com",
+    smtpPort: 587,
+    smtpEncryption: "tls",
+    hint: "Menggunakan port 143 (IMAP) dan 587 (SMTP) dengan upgrade STARTTLS.",
   },
   {
     id: "custom",
-    label: "Custom IMAP Server",
+    label: "Custom IMAP & SMTP Server",
     host: "",
     port: 993,
     encryption: "ssl",
-    hint: "Konfigurasi host, port, dan mode enkripsi IMAP secara manual.",
+    smtpHost: "",
+    smtpPort: 465,
+    smtpEncryption: "ssl",
+    hint: "Konfigurasi host, port, dan mode enkripsi IMAP serta SMTP secara manual.",
   },
 ];
+
+export function inferSmtpHostFromImap(
+  imapHost?: string | null,
+  preset?: string | null
+): string {
+  const clean = (imapHost || "").trim().toLowerCase();
+  if (preset === "gmail" || clean === "imap.gmail.com") return "smtp.gmail.com";
+  if (preset === "office365" || clean === "outlook.office365.com") {
+    return "smtp.office365.com";
+  }
+  if (clean.startsWith("imap.")) return `smtp.${clean.slice(5)}`;
+  return (imapHost || "").trim();
+}
 
 export function normalizeAccountColorTag(raw?: unknown): EmailAccountColorTag {
   if (

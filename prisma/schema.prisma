@@ -923,6 +923,15 @@ model EmailInboxAccount {
   imap_reject_unauthorized Boolean         @default(true)
   username                 String
   password_enc             String          @db.Text
+  smtp_host                String?
+  smtp_port                Int?            @default(465)
+  smtp_encryption          String?         @default("ssl") // ssl, tls, none
+  smtp_reject_unauthorized Boolean         @default(true)
+  smtp_username            String?
+  smtp_password_enc        String?         @db.Text
+  smtp_from_name           String?
+  is_default_sender        Boolean         @default(false)
+  gdrive_sync_enabled      Boolean         @default(true)
   folder_name              String          @default("INBOX")
   color_tag                String          @default("blue")
   is_active                Boolean         @default(true)
@@ -940,6 +949,7 @@ model EmailInboxAccount {
   updated_at               DateTime        @default(now()) @updatedAt
 
   messages                 ReceivedEmail[]
+  sent_messages            SentEmail[]
 
   @@unique([email_address, imap_host, username])
   @@index([is_active])
@@ -976,6 +986,11 @@ model ReceivedEmail {
   synced_at          DateTime                  @default(now())
   read_by            String?
   read_at            DateTime?
+  gdrive_status      String                    @default("PENDING") // PENDING, SYNCED, FAILED, SKIPPED
+  gdrive_file_id     String?
+  gdrive_file_url    String?
+  gdrive_synced_at   DateTime?
+  gdrive_error       String?                   @db.Text
 
   attachments        ReceivedEmailAttachment[]
 
@@ -985,7 +1000,46 @@ model ReceivedEmail {
   @@index([from_email])
   @@index([is_read, received_at])
   @@index([is_starred, received_at])
+  @@index([gdrive_status])
   @@map("received_emails")
+}
+
+model SentEmail {
+  id                String             @id @default(uuid())
+  account_id        String?
+  account           EmailInboxAccount? @relation(fields: [account_id], references: [id], onDelete: SetNull)
+  sender_name       String
+  sender_email      String
+  reply_to          String?
+  to_addresses      String             @default("[]") @db.Text
+  cc_addresses      String             @default("[]") @db.Text
+  recipient_summary String             @default("") @db.Text
+  subject           String
+  category          String?            // rfo, surat-tugas, berita-acara, permit-barang, bank-voucher, reply, compose
+  document_number   String?
+  snippet           String             @default("") @db.Text
+  body_text         String             @db.Text
+  html_body_safe    String?            @db.Text
+  attachment_names  String             @default("[]") @db.Text
+  attachment_count  Int                @default(0)
+  message_id        String?
+  status            String             @default("SENT") // SENT, FAILED
+  error_message     String?            @db.Text
+  sent_by           String
+  sent_by_id        String?
+  sent_at           DateTime           @default(now())
+  gdrive_status     String             @default("PENDING") // PENDING, SYNCED, FAILED, SKIPPED
+  gdrive_file_id    String?
+  gdrive_file_url   String?
+  gdrive_synced_at  DateTime?
+  gdrive_error      String?            @db.Text
+
+  @@index([sent_at])
+  @@index([account_id, sent_at])
+  @@index([category])
+  @@index([status])
+  @@index([gdrive_status])
+  @@map("sent_emails")
 }
 
 model ReceivedEmailAttachment {

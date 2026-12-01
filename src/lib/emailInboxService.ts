@@ -6,7 +6,13 @@ import { decryptSecret, encryptSecret, maskSecret } from "@/lib/backupCrypto";
 import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
 import { isValidEmailAddress, sanitizeEmailHeader } from "@/lib/emailGatewayTypes";
 import {
+  getEmailGDriveSettings,
+  syncPendingEmailsToGDrive,
+  syncReceivedEmailToGDrive,
+} from "@/lib/emailGdriveSyncService";
+import {
   buildRecipientSummaryText,
+  inferSmtpHostFromImap,
   normalizeAccountColorTag,
   normalizeImapEncryption,
   normalizeImapPort,
@@ -19,6 +25,8 @@ import {
   type EmailInboxProviderPreset,
   type ReceivedEmailDetail,
   type ReceivedEmailSummary,
+  type SentEmailDetail,
+  type SentEmailSummary,
 } from "@/lib/emailInboxTypes";
 
 const MASKED_PASS_SENTINEL = "••••••••••••";
@@ -249,11 +257,47 @@ function createImapClient(params: {
   });
 }
 
+export function normalizeSmtpPort(
+  raw?: unknown,
+  encryption?: EmailInboxEncryptionMode
+): number {
+  const num = Number(raw);
+  if (Number.isInteger(num) && num >= 1 && num <= 65535) return num;
+  if (encryption === "ssl") return 465;
+  if (encryption === "tls") return 587;
+  return 25;
+}
+
+function parseAttachmentNamesJson(raw?: string | null): string[] {
+  if (!raw || typeof raw !== "string") return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeGDriveStatus(
+  raw?: string | null
+): "PENDING" | "SYNCED" | "FAILED" | "SKIPPED" {
+  if (raw === "SYNCED" || raw === "FAILED" || raw === "SKIPPED") return raw;
+  return "PENDING";
+}
+
 export function serializeInboxAccountSafe(
   acc: any,
   counts?: { storedCount?: number; unreadCount?: number }
 ): EmailInboxAccountPublic {
   const hasPassword = Boolean(acc.password_enc);
+  const hasSmtpPassword = Boolean(acc.smtp_password_enc);
+  const imapEnc = normalizeImapEncryption(acc.imap_encryption, acc.imap_port);
+  const smtpEnc = normalizeImapEncryption(
+    acc.smtp_encryption ?? imapEnc,
+    acc.smtp_port ?? (imapEnc === "ssl" ? 465 : 587)
+  );
   return {
     id: acc.id,
     label: acc.label,
@@ -262,11 +306,21 @@ export function serializeInboxAccountSafe(
     providerPreset: (acc.provider_preset || "custom") as EmailInboxProviderPreset,
     imapHost: acc.imap_host,
     imapPort: acc.imap_port,
-    imapEncryption: normalizeImapEncryption(acc.imap_encryption, acc.imap_port),
+    imapEncryption: imapEnc,
     imapRejectUnauthorized: acc.imap_reject_unauthorized !== false,
     username: acc.username,
     hasPassword,
     passwordMasked: hasPassword ? maskSecret(acc.password_enc) : "",
+    smtpHost: acc.smtp_host || "",
+    smtpPort: normalizeSmtpPort(acc.smtp_port, smtpEnc),
+    smtpEncryption: smtpEnc,
+    smtpRejectUnauthorized: acc.smtp_reject_unauthorized !== false,
+    smtpUsername: acc.smtp_username || acc.username || acc.email_address || "",
+    hasSmtpPassword,
+    smtpPasswordMasked: hasSmtpPassword ? maskSecret(acc.smtp_password_enc) : "",
+    smtpFromName: acc.smtp_from_name || acc.owner_name || acc.label || "",
+    isDefaultSender: Boolean(acc.is_default_sender),
+    gdriveSyncEnabled: acc.gdrive_sync_enabled !== false,
     folderName: acc.folder_name || "INBOX",
     colorTag: normalizeAccountColorTag(acc.color_tag),
     isActive: acc.is_active !== false,
@@ -319,6 +373,58 @@ export function serializeReceivedEmailSummary(row: any): ReceivedEmailSummary {
     isStarred: Boolean(row.is_starred),
     receivedAt: new Date(row.received_at).toISOString(),
     syncedAt: new Date(row.synced_at).toISOString(),
+    gdriveStatus: normalizeGDriveStatus(row.gdrive_status),
+    gdriveFileId: row.gdrive_file_id || null,
+    gdriveFileUrl: row.gdrive_file_url || null,
+    gdriveSyncedAt: row.gdrive_synced_at
+      ? new Date(row.gdrive_synced_at).toISOString()
+      : null,
+    gdriveError: row.gdrive_error || null,
+  };
+}
+
+export function serializeSentEmailSummary(row: any): SentEmailSummary {
+  const acc = row.account || null;
+  const toAddresses = parseAddressEntriesJson(row.to_addresses);
+  const ccAddresses = parseAddressEntriesJson(row.cc_addresses);
+  const attachmentNames = parseAttachmentNamesJson(row.attachment_names);
+  return {
+    id: row.id,
+    accountId: row.account_id || null,
+    account: acc
+      ? {
+          id: acc.id,
+          label: acc.label || acc.email_address || "-",
+          emailAddress: acc.email_address || "",
+          ownerName: acc.owner_name || "",
+          colorTag: normalizeAccountColorTag(acc.color_tag),
+        }
+      : null,
+    senderName: row.sender_name || row.sender_email || "ACTIS Operations",
+    senderEmail: row.sender_email || "-",
+    replyTo: row.reply_to || null,
+    toAddresses,
+    ccAddresses,
+    recipientSummary:
+      row.recipient_summary || buildRecipientSummaryText(toAddresses, ccAddresses),
+    subject: row.subject || "(Tanpa Subjek)",
+    category: row.category || null,
+    documentNumber: row.document_number || null,
+    snippet: row.snippet || "",
+    attachmentNames,
+    attachmentCount: row.attachment_count ?? attachmentNames.length,
+    messageId: row.message_id || null,
+    status: row.status === "FAILED" ? "FAILED" : "SENT",
+    errorMessage: row.error_message || null,
+    sentBy: row.sent_by || "Administrator",
+    sentAt: new Date(row.sent_at).toISOString(),
+    gdriveStatus: normalizeGDriveStatus(row.gdrive_status),
+    gdriveFileId: row.gdrive_file_id || null,
+    gdriveFileUrl: row.gdrive_file_url || null,
+    gdriveSyncedAt: row.gdrive_synced_at
+      ? new Date(row.gdrive_synced_at).toISOString()
+      : null,
+    gdriveError: row.gdrive_error || null,
   };
 }
 
@@ -333,6 +439,15 @@ export interface SaveEmailAccountInput {
   imapRejectUnauthorized?: boolean;
   username: string;
   password?: string;
+  smtpHost?: string;
+  smtpPort?: number | string;
+  smtpEncryption?: EmailInboxEncryptionMode;
+  smtpRejectUnauthorized?: boolean;
+  smtpUsername?: string;
+  smtpPassword?: string;
+  smtpFromName?: string;
+  isDefaultSender?: boolean;
+  gdriveSyncEnabled?: boolean;
   folderName?: string;
   colorTag?: EmailAccountColorTag;
   isActive?: boolean;
@@ -475,26 +590,69 @@ export async function createEmailInboxAccount(
     Math.min(200, parseInt(String(input.initialFetchLimit ?? 50), 10) || 50)
   );
 
-  const created = await prisma.emailInboxAccount.create({
-    data: {
-      label,
-      email_address: emailAddress,
-      owner_name: ownerName,
-      provider_preset: input.providerPreset || "custom",
-      imap_host: imapHost,
-      imap_port: port,
-      imap_encryption: enc,
-      imap_reject_unauthorized: input.imapRejectUnauthorized !== false,
-      username,
-      password_enc: encryptedPass,
-      folder_name: folderName,
-      color_tag: normalizeAccountColorTag(input.colorTag),
-      is_active: input.isActive !== false,
-      auto_sync_enabled: input.autoSyncEnabled !== false,
-      sync_interval_minutes: syncIntervalMinutes,
-      initial_fetch_limit: initialFetchLimit,
-      created_by: actorName || null,
-    },
+  const smtpHostRaw =
+    input.smtpHost !== undefined
+      ? sanitizeEmailHeader(input.smtpHost || "")
+      : inferSmtpHostFromImap(imapHost, input.providerPreset);
+  const smtpHost = smtpHostRaw || null;
+  if (smtpHost && isRestrictedNetworkTarget(smtpHost)) {
+    throw new Error("Host SMTP ditolak demi keamanan (alamat internal/loopback terlarang).");
+  }
+  const smtpEnc = normalizeImapEncryption(
+    input.smtpEncryption ?? enc,
+    Number(input.smtpPort ?? (enc === "ssl" ? 465 : 587))
+  );
+  const smtpPort = normalizeSmtpPort(input.smtpPort, smtpEnc);
+  const smtpUsername = sanitizeEmailHeader(input.smtpUsername || "") || username;
+  let smtpPasswordEnc: string | null = null;
+  if (
+    typeof input.smtpPassword === "string" &&
+    input.smtpPassword.trim() !== "" &&
+    !isPlaceholderMask(input.smtpPassword)
+  ) {
+    smtpPasswordEnc = encryptSecret(input.smtpPassword);
+  }
+  const smtpFromName = sanitizeEmailHeader(input.smtpFromName || "") || ownerName || label;
+  const isDefaultSender = Boolean(input.isDefaultSender);
+  const gdriveSyncEnabled = input.gdriveSyncEnabled !== false;
+
+  const created = await prisma.$transaction(async (tx) => {
+    if (isDefaultSender) {
+      await tx.emailInboxAccount.updateMany({
+        where: { is_default_sender: true },
+        data: { is_default_sender: false },
+      });
+    }
+    return tx.emailInboxAccount.create({
+      data: {
+        label,
+        email_address: emailAddress,
+        owner_name: ownerName,
+        provider_preset: input.providerPreset || "custom",
+        imap_host: imapHost,
+        imap_port: port,
+        imap_encryption: enc,
+        imap_reject_unauthorized: input.imapRejectUnauthorized !== false,
+        username,
+        password_enc: encryptedPass,
+        smtp_host: smtpHost,
+        smtp_port: smtpPort,
+        smtp_encryption: smtpEnc,
+        smtp_reject_unauthorized: input.smtpRejectUnauthorized !== false,
+        smtp_username: smtpUsername,
+        smtp_password_enc: smtpPasswordEnc,
+        smtp_from_name: smtpFromName,
+        is_default_sender: isDefaultSender,
+        gdrive_sync_enabled: gdriveSyncEnabled,
+        folder_name: folderName,
+        color_tag: normalizeAccountColorTag(input.colorTag),
+        is_active: input.isActive !== false,
+        auto_sync_enabled: input.autoSyncEnabled !== false,
+        sync_interval_minutes: syncIntervalMinutes,
+        initial_fetch_limit: initialFetchLimit,
+        created_by: actorName || null,
+      },
+    });
   });
 
   return serializeInboxAccountSafe(created, { storedCount: 0, unreadCount: 0 });
@@ -556,48 +714,106 @@ export async function updateEmailInboxAccount(
     if (encrypted) nextPassEnc = encrypted;
   }
 
+  const smtpHost =
+    input.smtpHost !== undefined
+      ? sanitizeEmailHeader(input.smtpHost || "") || null
+      : existing.smtp_host;
+  if (smtpHost && isRestrictedNetworkTarget(smtpHost)) {
+    throw new Error("Host SMTP tidak valid atau termasuk target jaringan terlarang.");
+  }
+  const smtpEnc = normalizeImapEncryption(
+    input.smtpEncryption ?? existing.smtp_encryption ?? enc,
+    Number(input.smtpPort ?? existing.smtp_port ?? (enc === "ssl" ? 465 : 587))
+  );
+  const smtpPort = normalizeSmtpPort(input.smtpPort ?? existing.smtp_port, smtpEnc);
+  const smtpUsername =
+    input.smtpUsername !== undefined
+      ? sanitizeEmailHeader(input.smtpUsername || "") || username
+      : existing.smtp_username || username;
+
+  let nextSmtpPassEnc = existing.smtp_password_enc;
+  if (
+    typeof input.smtpPassword === "string" &&
+    input.smtpPassword.trim() !== "" &&
+    !isPlaceholderMask(input.smtpPassword)
+  ) {
+    const encrypted = encryptSecret(input.smtpPassword);
+    if (encrypted) nextSmtpPassEnc = encrypted;
+  }
+
+  const smtpFromName =
+    input.smtpFromName !== undefined
+      ? sanitizeEmailHeader(input.smtpFromName || "") || ownerName || label
+      : existing.smtp_from_name || ownerName || label;
+
   const folderChanged = folderName !== existing.folder_name;
   const serverChanged = imapHost !== existing.imap_host || username !== existing.username;
 
-  const updated = await prisma.emailInboxAccount.update({
-    where: { id },
-    data: {
-      label,
-      email_address: emailAddress,
-      owner_name: ownerName,
-      provider_preset: input.providerPreset ?? existing.provider_preset,
-      imap_host: imapHost,
-      imap_port: port,
-      imap_encryption: enc,
-      imap_reject_unauthorized:
-        input.imapRejectUnauthorized !== undefined
-          ? Boolean(input.imapRejectUnauthorized)
-          : existing.imap_reject_unauthorized,
-      username,
-      password_enc: nextPassEnc,
-      folder_name: folderName,
-      color_tag:
-        input.colorTag !== undefined
-          ? normalizeAccountColorTag(input.colorTag)
-          : existing.color_tag,
-      is_active:
-        input.isActive !== undefined ? Boolean(input.isActive) : existing.is_active,
-      auto_sync_enabled:
-        input.autoSyncEnabled !== undefined
-          ? Boolean(input.autoSyncEnabled)
-          : existing.auto_sync_enabled,
-      sync_interval_minutes:
-        input.syncIntervalMinutes !== undefined
-          ? Math.max(1, Math.min(1440, parseInt(String(input.syncIntervalMinutes), 10) || 5))
-          : existing.sync_interval_minutes,
-      initial_fetch_limit:
-        input.initialFetchLimit !== undefined
-          ? Math.max(10, Math.min(200, parseInt(String(input.initialFetchLimit), 10) || 50))
-          : existing.initial_fetch_limit,
-      ...(folderChanged || serverChanged
-        ? { last_uid: BigInt(0), last_uid_validity: null }
-        : {}),
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    if (input.isDefaultSender === true) {
+      await tx.emailInboxAccount.updateMany({
+        where: { id: { not: id }, is_default_sender: true },
+        data: { is_default_sender: false },
+      });
+    }
+    return tx.emailInboxAccount.update({
+      where: { id },
+      data: {
+        label,
+        email_address: emailAddress,
+        owner_name: ownerName,
+        provider_preset: input.providerPreset ?? existing.provider_preset,
+        imap_host: imapHost,
+        imap_port: port,
+        imap_encryption: enc,
+        imap_reject_unauthorized:
+          input.imapRejectUnauthorized !== undefined
+            ? Boolean(input.imapRejectUnauthorized)
+            : existing.imap_reject_unauthorized,
+        username,
+        password_enc: nextPassEnc,
+        smtp_host: smtpHost,
+        smtp_port: smtpPort,
+        smtp_encryption: smtpEnc,
+        smtp_reject_unauthorized:
+          input.smtpRejectUnauthorized !== undefined
+            ? Boolean(input.smtpRejectUnauthorized)
+            : existing.smtp_reject_unauthorized,
+        smtp_username: smtpUsername,
+        smtp_password_enc: nextSmtpPassEnc,
+        smtp_from_name: smtpFromName,
+        is_default_sender:
+          input.isDefaultSender !== undefined
+            ? Boolean(input.isDefaultSender)
+            : existing.is_default_sender,
+        gdrive_sync_enabled:
+          input.gdriveSyncEnabled !== undefined
+            ? Boolean(input.gdriveSyncEnabled)
+            : existing.gdrive_sync_enabled,
+        folder_name: folderName,
+        color_tag:
+          input.colorTag !== undefined
+            ? normalizeAccountColorTag(input.colorTag)
+            : existing.color_tag,
+        is_active:
+          input.isActive !== undefined ? Boolean(input.isActive) : existing.is_active,
+        auto_sync_enabled:
+          input.autoSyncEnabled !== undefined
+            ? Boolean(input.autoSyncEnabled)
+            : existing.auto_sync_enabled,
+        sync_interval_minutes:
+          input.syncIntervalMinutes !== undefined
+            ? Math.max(1, Math.min(1440, parseInt(String(input.syncIntervalMinutes), 10) || 5))
+            : existing.sync_interval_minutes,
+        initial_fetch_limit:
+          input.initialFetchLimit !== undefined
+            ? Math.max(10, Math.min(200, parseInt(String(input.initialFetchLimit), 10) || 50))
+            : existing.initial_fetch_limit,
+        ...(folderChanged || serverChanged
+          ? { last_uid: BigInt(0), last_uid_validity: null }
+          : {}),
+      },
+    });
   });
 
   const [storedCount, unreadCount] = await Promise.all([
@@ -789,6 +1005,13 @@ export async function syncEmailInboxAccount(
     }
 
     let inserted = 0;
+    const createdEmailIds: string[] = [];
+    const gdriveSettings = await getEmailGDriveSettings().catch(() => null);
+    const shouldAutoArchiveInbox = Boolean(
+      gdriveSettings?.enabled &&
+        gdriveSettings.autoSyncInbox &&
+        account.gdrive_sync_enabled !== false
+    );
 
     for (const rawMsg of rawMessages) {
       const uidBig = BigInt(rawMsg.uid);
@@ -855,7 +1078,7 @@ export async function syncEmailInboxAccount(
         continue;
       }
 
-      await prisma.receivedEmail.create({
+      const createdEmail = await prisma.receivedEmail.create({
         data: {
           account_id: accountId,
           imap_uid: uidBig,
@@ -885,6 +1108,7 @@ export async function syncEmailInboxAccount(
           is_read: rawMsg.seenOnServer,
           is_starred: rawMsg.flaggedOnServer,
           received_at: receivedAt,
+          gdrive_status: shouldAutoArchiveInbox ? "PENDING" : "SKIPPED",
           attachments:
             parsedAttachments.length > 0
               ? {
@@ -914,6 +1138,7 @@ export async function syncEmailInboxAccount(
         },
       });
       inserted += 1;
+      createdEmailIds.push(createdEmail.id);
     }
 
     await prisma.emailInboxAccount.update({
@@ -927,6 +1152,12 @@ export async function syncEmailInboxAccount(
         total_synced: { increment: inserted },
       },
     });
+
+    if (shouldAutoArchiveInbox && createdEmailIds.length > 0) {
+      for (const emailId of createdEmailIds.slice(0, 5)) {
+        syncReceivedEmailToGDrive(emailId).catch(() => {});
+      }
+    }
 
     return {
       accountId,
@@ -1007,6 +1238,7 @@ export function ensureEmailInboxSchedulerStarted(intervalSec = 60) {
     isInboxTickRunning = true;
     try {
       await syncAllActiveEmailAccounts(true);
+      await syncPendingEmailsToGDrive(5);
     } catch (err) {
       console.error("Email inbox auto-sync tick error:", err);
     } finally {
@@ -1032,9 +1264,16 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
   const limit = Math.min(200, Math.max(10, params.limit || 80));
   const offset = Math.max(0, params.offset || 0);
   const where: any = {};
+  const sentWhere: any = {};
 
   if (params.accountId && params.accountId !== "ALL") {
-    where.account_id = params.accountId;
+    if (params.accountId === "GLOBAL") {
+      where.account_id = "__GLOBAL_ONLY__";
+      sentWhere.account_id = null;
+    } else {
+      where.account_id = params.accountId;
+      sentWhere.account_id = params.accountId;
+    }
   }
   if (params.sender && params.sender !== "ALL") {
     where.from_email = { equals: params.sender.trim().toLowerCase(), mode: "insensitive" };
@@ -1042,7 +1281,10 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
   if (params.readFilter === "UNREAD") where.is_read = false;
   else if (params.readFilter === "READ") where.is_read = true;
   else if (params.readFilter === "STARRED") where.is_starred = true;
-  else if (params.readFilter === "HAS_ATTACHMENT") where.has_attachments = true;
+  else if (params.readFilter === "HAS_ATTACHMENT") {
+    where.has_attachments = true;
+    sentWhere.attachment_count = { gt: 0 };
+  }
 
   const search = (params.search || "").trim();
   if (search) {
@@ -1057,6 +1299,14 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
       { account: { email_address: { contains: search, mode: "insensitive" } } },
       { account: { owner_name: { contains: search, mode: "insensitive" } } },
     ];
+    sentWhere.OR = [
+      { subject: { contains: search, mode: "insensitive" } },
+      { sender_email: { contains: search, mode: "insensitive" } },
+      { sender_name: { contains: search, mode: "insensitive" } },
+      { recipient_summary: { contains: search, mode: "insensitive" } },
+      { document_number: { contains: search, mode: "insensitive" } },
+      { snippet: { contains: search, mode: "insensitive" } },
+    ];
   }
 
   const [
@@ -1067,6 +1317,11 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
     overallUnread,
     senderDistinctRows,
     senderGroupRaw,
+    sentRows,
+    sentTotal,
+    overallSentTotal,
+    inboxGdriveGroup,
+    sentGdriveGroup,
   ] = await Promise.all([
     listEmailInboxAccounts(),
     prisma.receivedEmail.findMany({
@@ -1100,7 +1355,40 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
       orderBy: { _max: { received_at: "desc" } },
       take: 200,
     }),
+    prisma.sentEmail.findMany({
+      where: sentWhere,
+      orderBy: [{ sent_at: "desc" }],
+      skip: offset,
+      take: limit,
+      include: {
+        account: {
+          select: {
+            id: true,
+            label: true,
+            email_address: true,
+            owner_name: true,
+            color_tag: true,
+          },
+        },
+      },
+    }),
+    prisma.sentEmail.count({ where: sentWhere }),
+    prisma.sentEmail.count(),
+    prisma.receivedEmail.groupBy({
+      by: ["gdrive_status"],
+      _count: { _all: true },
+    }),
+    prisma.sentEmail.groupBy({
+      by: ["gdrive_status"],
+      where: { status: "SENT" },
+      _count: { _all: true },
+    }),
   ]);
+
+  const countStatus = (
+    groups: Array<{ gdrive_status: string; _count: { _all: number } }>,
+    target: string
+  ) => groups.find((g) => g.gdrive_status === target)?._count._all ?? 0;
 
   const accountLookup = new Map(accounts.map((a) => [a.id, a]));
   const senderLookupMap = new Map<
@@ -1142,6 +1430,16 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
     accounts,
     messages: rows.map(serializeReceivedEmailSummary),
     filteredTotal,
+    sentMessages: sentRows.map(serializeSentEmailSummary),
+    sentTotal,
+    gdriveStats: {
+      inboxSynced: countStatus(inboxGdriveGroup, "SYNCED"),
+      inboxPending: countStatus(inboxGdriveGroup, "PENDING"),
+      inboxFailed: countStatus(inboxGdriveGroup, "FAILED"),
+      sentSynced: countStatus(sentGdriveGroup, "SYNCED"),
+      sentPending: countStatus(sentGdriveGroup, "PENDING"),
+      sentFailed: countStatus(sentGdriveGroup, "FAILED"),
+    },
     summary: {
       totalAccounts: accounts.length,
       activeAccounts: accounts.filter((a) => a.isActive).length,
@@ -1149,6 +1447,7 @@ export async function queryCentralizedEmails(params: ListCentralizedEmailsParams
       totalMessages: overallTotal,
       unreadCount: overallUnread,
       uniqueSenders: senderDistinctRows.length,
+      totalSent: overallSentTotal,
     },
     senderDirectory: Array.from(senderLookupMap.values()).sort((a, b) =>
       b.latestAt > a.latestAt ? 1 : -1
@@ -1206,5 +1505,33 @@ export async function getReceivedEmailDetailById(
       contentDisposition: att.content_disposition || null,
       storageOmitted: att.storage_omitted,
     })),
+  };
+}
+
+export async function getSentEmailDetailById(
+  id: string
+): Promise<SentEmailDetail | null> {
+  const row = await prisma.sentEmail.findUnique({
+    where: { id },
+    include: {
+      account: {
+        select: {
+          id: true,
+          label: true,
+          email_address: true,
+          owner_name: true,
+          color_tag: true,
+        },
+      },
+    },
+  });
+
+  if (!row) return null;
+
+  const base = serializeSentEmailSummary(row);
+  return {
+    ...base,
+    bodyText: row.body_text || "",
+    htmlBodySafe: row.html_body_safe ?? null,
   };
 }

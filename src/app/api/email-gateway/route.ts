@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const isAdmin = auth.user.role === "admin";
+    const status = await getDocumentUserEmailGatewayStatus();
     if (isAdmin) {
       const config = await getAdminEmailGatewayConfig();
       return NextResponse.json(
@@ -28,15 +29,7 @@ export async function GET(request: NextRequest) {
           success: true,
           canManage: true,
           config,
-          status: {
-            enabled: config.enabled,
-            isConfigured: config.isConfigured,
-            fromName: config.fromName,
-            fromEmail: config.fromEmail,
-            defaultCc: config.defaultCc,
-            signatureText: config.signatureText,
-            categoryTemplates: config.categoryTemplates,
-          },
+          status,
         },
         { headers: NO_CACHE_HEADERS }
       );
@@ -47,19 +40,18 @@ export async function GET(request: NextRequest) {
     const hasDocAccess =
       allowedMenus.includes("tools_documents") ||
       allowedMenus.includes("tools_history") ||
-      allowedMenus.includes("settings_email_gateway");
+      allowedMenus.includes("email_inbox");
 
     if (!hasDocAccess) {
       return NextResponse.json(
         {
           success: false,
-          error: "Akses ditolak: Anda tidak memiliki izin modul Dokumen atau Email Gateway.",
+          error: "Akses ditolak: Anda tidak memiliki izin modul Dokumen atau Kotak Masuk Email.",
         },
         { status: 403, headers: NO_CACHE_HEADERS }
       );
     }
 
-    const status = await getDocumentUserEmailGatewayStatus();
     return NextResponse.json(
       {
         success: true,
@@ -103,7 +95,7 @@ export async function PUT(request: NextRequest) {
       aktifitas: `Memperbarui konfigurasi Email Gateway SMTP (${updated.smtpHost || "belum diisi"}:${updated.smtpPort})`,
       detail: `Status=${updated.enabled ? "Aktif" : "Nonaktif"} | Pengirim=${updated.fromEmail || "-"}`,
       user_agent: userAgent,
-    }).catch(() => {});
+    }).catch(() => { });
 
     return NextResponse.json(
       {

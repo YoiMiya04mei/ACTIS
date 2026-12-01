@@ -85,6 +85,24 @@ BEGIN
   IF to_regclass(format('%I.network_devices', current_schema())) IS NOT NULL THEN
     ALTER TABLE "network_devices" ADD COLUMN IF NOT EXISTS "device_group" TEXT;
   END IF;
+  IF to_regclass(format('%I.email_inbox_accounts', current_schema())) IS NOT NULL THEN
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_host" TEXT;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_port" INTEGER DEFAULT 465;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_encryption" TEXT DEFAULT 'ssl';
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_reject_unauthorized" BOOLEAN DEFAULT TRUE;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_username" TEXT;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_password_enc" TEXT;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "smtp_from_name" TEXT;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "is_default_sender" BOOLEAN DEFAULT FALSE;
+    ALTER TABLE "email_inbox_accounts" ADD COLUMN IF NOT EXISTS "gdrive_sync_enabled" BOOLEAN DEFAULT TRUE;
+  END IF;
+  IF to_regclass(format('%I.received_emails', current_schema())) IS NOT NULL THEN
+    ALTER TABLE "received_emails" ADD COLUMN IF NOT EXISTS "gdrive_status" TEXT DEFAULT 'PENDING';
+    ALTER TABLE "received_emails" ADD COLUMN IF NOT EXISTS "gdrive_file_id" TEXT;
+    ALTER TABLE "received_emails" ADD COLUMN IF NOT EXISTS "gdrive_file_url" TEXT;
+    ALTER TABLE "received_emails" ADD COLUMN IF NOT EXISTS "gdrive_synced_at" TIMESTAMP(3);
+    ALTER TABLE "received_emails" ADD COLUMN IF NOT EXISTS "gdrive_error" TEXT;
+  END IF;
 END $actis$;
 SQL
 

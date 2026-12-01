@@ -21,6 +21,7 @@ import {
 import {
   ACCOUNT_COLOR_STYLES,
   IMAP_PROVIDER_PRESETS,
+  inferSmtpHostFromImap,
   type EmailAccountColorTag,
   type EmailInboxAccountPublic,
   type EmailInboxEncryptionMode,
@@ -86,7 +87,19 @@ export function EmailAccountsModal({
   const [initialFetchLimit, setInitialFetchLimit] = useState("50");
   const [syncNowOnCreate, setSyncNowOnCreate] = useState(true);
 
+  const [smtpHost, setSmtpHost] = useState("smtp.gmail.com");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [smtpEncryption, setSmtpEncryption] = useState<EmailInboxEncryptionMode>("tls");
+  const [smtpRejectUnauthorized, setSmtpRejectUnauthorized] = useState(true);
+  const [smtpUsername, setSmtpUsername] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [showSmtpPassword, setShowSmtpPassword] = useState(false);
+  const [smtpFromName, setSmtpFromName] = useState("");
+  const [isDefaultSender, setIsDefaultSender] = useState(false);
+  const [gdriveSyncEnabled, setGdriveSyncEnabled] = useState(true);
+
   const [testing, setTesting] = useState(false);
+  const [testingSmtp, setTestingSmtp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -97,6 +110,7 @@ export function EmailAccountsModal({
   const populateFormForAccount = (acc: EmailInboxAccountPublic | null) => {
     setFeedback(null);
     setShowPassword(false);
+    setShowSmtpPassword(false);
     setEditingAccount(acc);
 
     if (acc) {
@@ -110,6 +124,17 @@ export function EmailAccountsModal({
       setImapRejectUnauthorized(acc.imapRejectUnauthorized !== false);
       setUsername(acc.username);
       setPassword("");
+      setSmtpHost(
+        acc.smtpHost || inferSmtpHostFromImap(acc.imapHost, acc.providerPreset)
+      );
+      setSmtpPort(String(acc.smtpPort || 587));
+      setSmtpEncryption(acc.smtpEncryption || "tls");
+      setSmtpRejectUnauthorized(acc.smtpRejectUnauthorized !== false);
+      setSmtpUsername(acc.smtpUsername || acc.username || acc.emailAddress || "");
+      setSmtpPassword("");
+      setSmtpFromName(acc.smtpFromName || acc.ownerName || acc.label || "");
+      setIsDefaultSender(Boolean(acc.isDefaultSender));
+      setGdriveSyncEnabled(acc.gdriveSyncEnabled !== false);
       setFolderName(acc.folderName || "INBOX");
       setColorTag(acc.colorTag || "blue");
       setIsActive(acc.isActive !== false);
@@ -128,6 +153,15 @@ export function EmailAccountsModal({
       setImapRejectUnauthorized(true);
       setUsername("");
       setPassword("");
+      setSmtpHost("smtp.gmail.com");
+      setSmtpPort("587");
+      setSmtpEncryption("tls");
+      setSmtpRejectUnauthorized(true);
+      setSmtpUsername("");
+      setSmtpPassword("");
+      setSmtpFromName("");
+      setIsDefaultSender(accounts.length === 0);
+      setGdriveSyncEnabled(true);
       setFolderName("INBOX");
       setColorTag(nextColor);
       setIsActive(true);
@@ -163,6 +197,9 @@ export function EmailAccountsModal({
     if (found.host) setImapHost(found.host);
     setImapPort(String(found.port));
     setImapEncryption(found.encryption);
+    if (found.smtpHost) setSmtpHost(found.smtpHost);
+    setSmtpPort(String(found.smtpPort));
+    setSmtpEncryption(found.smtpEncryption);
   };
 
   const handleTestConnection = async () => {
@@ -196,6 +233,38 @@ export function EmailAccountsModal({
     }
   };
 
+  const handleTestSmtpConnection = async () => {
+    setTestingSmtp(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/email-inbox/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "test_smtp_connection",
+          smtpHost,
+          smtpPort: parseInt(smtpPort, 10) || 587,
+          smtpEncryption,
+          smtpRejectUnauthorized,
+          smtpUsername: smtpUsername || username || emailAddress,
+          smtpPassword,
+          password,
+          emailAddress,
+          existingAccountId: editingAccount?.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Tes koneksi SMTP gagal.");
+      }
+      setFeedback({ type: "success", text: json.message });
+    } catch (err: any) {
+      setFeedback({ type: "error", text: err?.message || "Tes koneksi SMTP gagal." });
+    } finally {
+      setTestingSmtp(false);
+    }
+  };
+
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -212,6 +281,14 @@ export function EmailAccountsModal({
         imapEncryption,
         imapRejectUnauthorized,
         username: username || emailAddress,
+        smtpHost: smtpHost.trim(),
+        smtpPort: parseInt(smtpPort, 10) || 587,
+        smtpEncryption,
+        smtpRejectUnauthorized,
+        smtpUsername: smtpUsername.trim() || username || emailAddress,
+        smtpFromName: smtpFromName.trim() || ownerName.trim() || label.trim(),
+        isDefaultSender,
+        gdriveSyncEnabled,
         folderName: folderName.trim() || "INBOX",
         colorTag,
         isActive,
@@ -221,6 +298,9 @@ export function EmailAccountsModal({
       };
       if (password.trim()) {
         payload.password = password;
+      }
+      if (smtpPassword.trim()) {
+        payload.smtpPassword = smtpPassword;
       }
       if (!editingAccount) {
         payload.syncNow = syncNowOnCreate;
@@ -435,6 +515,16 @@ export function EmailAccountsModal({
                             >
                               <AlertTriangle className="w-3 h-3" />
                               <span>Gagal</span>
+                            </span>
+                          )}
+                          {acc.smtpHost && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                              SMTP {acc.smtpPort}
+                            </span>
+                          )}
+                          {acc.isDefaultSender && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                              Pengirim Default
                             </span>
                           )}
                         </div>
@@ -731,6 +821,146 @@ export function EmailAccountsModal({
                 </div>
               </div>
 
+              {/* Outgoing SMTP Configuration */}
+              <div className="p-4 rounded-2xl border border-sky-200/80 dark:border-sky-900/70 bg-sky-50/40 dark:bg-sky-950/20 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2">
+                    <Mail className="w-4 h-4 text-sky-600" />
+                    <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                      SMTP Keluar (Kirim Surat &amp; Balas Email via Akun Ini)
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Opsional: kosongkan sandi SMTP bila sama dengan sandi IMAP
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-5">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      SMTP Host
+                    </label>
+                    <input
+                      type="text"
+                      value={smtpHost}
+                      onChange={(e) => setSmtpHost(e.target.value)}
+                      placeholder="smtp.gmail.com / mail.domain.com"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Port SMTP
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={smtpPort}
+                      onChange={(e) => setSmtpPort(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Enkripsi SMTP
+                    </label>
+                    <select
+                      value={smtpEncryption}
+                      onChange={(e) => {
+                        const mode = e.target.value as EmailInboxEncryptionMode;
+                        setSmtpEncryption(mode);
+                        if (mode === "ssl" && smtpPort === "587") setSmtpPort("465");
+                        if (mode === "tls" && smtpPort === "465") setSmtpPort("587");
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                    >
+                      <option value="tls">STARTTLS (587)</option>
+                      <option value="ssl">SSL/TLS (465)</option>
+                      <option value="none">Tanpa Enkripsi (25)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Pengirim (From Name)
+                    </label>
+                    <input
+                      type="text"
+                      value={smtpFromName}
+                      onChange={(e) => setSmtpFromName(e.target.value)}
+                      placeholder={ownerName || label || "ACTIS Operations"}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Username SMTP
+                    </label>
+                    <input
+                      type="text"
+                      value={smtpUsername}
+                      onChange={(e) => setSmtpUsername(e.target.value)}
+                      placeholder={username || emailAddress || "noc@domain.com"}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Password SMTP {editingAccount?.hasSmtpPassword ? "(Tersimpan)" : "(Opsional)"}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showSmtpPassword ? "text" : "password"}
+                        value={smtpPassword}
+                        onChange={(e) => setSmtpPassword(e.target.value)}
+                        placeholder={
+                          editingAccount?.hasSmtpPassword
+                            ? "•••••••••••• (kosongkan jika tetap)"
+                            : "Sama dengan IMAP jika kosong"
+                        }
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSmtpPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        {showSmtpPassword ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="inline-flex items-center space-x-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smtpRejectUnauthorized}
+                      onChange={(e) => setSmtpRejectUnauthorized(e.target.checked)}
+                      className="rounded border-slate-300 text-sky-600"
+                    />
+                    <span>Verifikasi sertifikat SSL/TLS SMTP ketat</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleTestSmtpConnection}
+                    disabled={testingSmtp}
+                    className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 text-xs font-bold hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    <PlugZap className={`w-3.5 h-3.5 ${testingSmtp ? "animate-pulse" : ""}`} />
+                    <span>{testingSmtp ? "Menguji SMTP..." : "Tes Koneksi SMTP"}</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Sync & Badge Settings */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
                 <div>
@@ -801,6 +1031,24 @@ export function EmailAccountsModal({
                     className="rounded border-slate-300 text-blue-600"
                   />
                   <span>Auto-Sync Berkala di Background</span>
+                </label>
+                <label className="inline-flex items-center space-x-2 cursor-pointer font-semibold text-indigo-700 dark:text-indigo-300">
+                  <input
+                    type="checkbox"
+                    checked={isDefaultSender}
+                    onChange={(e) => setIsDefaultSender(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Jadikan Pengirim Default Surat</span>
+                </label>
+                <label className="inline-flex items-center space-x-2 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-300">
+                  <input
+                    type="checkbox"
+                    checked={gdriveSyncEnabled}
+                    onChange={(e) => setGdriveSyncEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                  <span>Auto-Arsip ke Google Drive</span>
                 </label>
                 {!editingAccount && (
                   <label className="inline-flex items-center space-x-2 cursor-pointer font-semibold">

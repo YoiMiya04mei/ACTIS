@@ -35,6 +35,20 @@ export interface EmailGatewayPublicConfig {
   source: "database" | "env" | "unconfigured";
 }
 
+export interface SenderEmailAccountOption {
+  id: string;
+  label: string;
+  emailAddress: string;
+  ownerName: string;
+  colorTag: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpEncryption: EmailEncryptionMode;
+  smtpFromName: string;
+  smtpReady: boolean;
+  isDefaultSender: boolean;
+}
+
 export interface EmailGatewayUserStatus {
   enabled: boolean;
   isConfigured: boolean;
@@ -43,6 +57,7 @@ export interface EmailGatewayUserStatus {
   defaultCc: string;
   signatureText: string;
   categoryTemplates: Record<DocumentEmailCategory, CategoryEmailTemplateConfig>;
+  senderAccounts?: SenderEmailAccountOption[];
 }
 
 export const DOCUMENT_CATEGORY_LABELS: Record<DocumentEmailCategory, string> = {

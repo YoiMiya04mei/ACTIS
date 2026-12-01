@@ -2,29 +2,35 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { X, Send, AlertTriangle, CheckCircle2, RefreshCw, Mail } from "lucide-react";
+import { X, Send, AlertTriangle, RefreshCw, Mail } from "lucide-react";
 import type { ReceivedEmailDetail } from "@/lib/emailInboxTypes";
+import type { SenderEmailAccountOption } from "@/lib/emailGatewayTypes";
 import { formatCreationTimestamp } from "@/utils/dateFormatter";
 
 interface EmailReplyModalProps {
   isOpen: boolean;
   onClose: () => void;
   email: ReceivedEmailDetail | null;
+  senderAccounts?: SenderEmailAccountOption[];
   gatewayEnabled: boolean;
   gatewayConfigured: boolean;
   gatewayFromEmail: string;
   onSent: (message: string) => void;
+  onOpenRedaksiTab?: () => void;
 }
 
 export function EmailReplyModal({
   isOpen,
   onClose,
   email,
+  senderAccounts = [],
   gatewayEnabled,
   gatewayConfigured,
   gatewayFromEmail,
   onSent,
+  onOpenRedaksiTab,
 }: EmailReplyModalProps) {
+  const [senderAccountId, setSenderAccountId] = useState("");
   const [to, setTo] = useState("");
   const [cc, setCc] = useState("");
   const [replyTo, setReplyTo] = useState("");
@@ -41,19 +47,29 @@ export function EmailReplyModal({
     const originalBody = (email.textBody || email.snippet || "").slice(0, 1500);
     const receivedTime = formatCreationTimestamp(email.receivedAt);
 
+    const matchingOriginAcc = senderAccounts.find(
+      (a) => a.id === email.accountId && a.smtpReady
+    );
+    const readyDefault =
+      matchingOriginAcc ||
+      senderAccounts.find((a) => a.isDefaultSender && a.smtpReady) ||
+      senderAccounts.find((a) => a.smtpReady);
+
+    setSenderAccountId(readyDefault?.id || (gatewayConfigured ? "GLOBAL" : ""));
     setTo(defaultTo);
     setCc("");
-    setReplyTo(email.account.emailAddress || "");
+    setReplyTo(readyDefault?.emailAddress || email.account.emailAddress || "");
     setSubject(subj);
     setBodyText(
       `\n\n--- Pada ${receivedTime}, ${email.fromRaw} menulis (ke ${email.account.emailAddress}): ---\n${originalBody}`
     );
     setError(null);
-  }, [isOpen, email]);
+  }, [isOpen, email, senderAccounts, gatewayConfigured]);
 
   if (!isOpen || !email) return null;
 
-  const canSend = gatewayEnabled && gatewayConfigured;
+  const readyAccountsCount = senderAccounts.filter((a) => a.smtpReady).length;
+  const canSend = readyAccountsCount > 0 || (gatewayEnabled && gatewayConfigured);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -65,6 +81,7 @@ export function EmailReplyModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           messageId: email.id,
+          senderAccountId: senderAccountId || undefined,
           to,
           cc,
           replyTo,
@@ -96,7 +113,7 @@ export function EmailReplyModal({
                 Balas Email Masuk
               </h3>
               <p className="text-xs text-slate-500">
-                Dikirim via Email Gateway ({gatewayFromEmail || "SMTP ACTIS"}) • Reply-To diarahkan ke {email.account.emailAddress}
+                Dikirim langsung dari akun email pilihan Anda &amp; otomatis diarsipkan ke folder Terkirim.
               </p>
             </div>
           </div>
@@ -115,15 +132,28 @@ export function EmailReplyModal({
               <div className="flex items-center space-x-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>
-                  Email Gateway (SMTP) belum aktif/dikonfigurasi. Aktifkan terlebih dahulu untuk mengirim balasan.
+                  Belum ada SMTP akun atau Gateway Global yang aktif/dikonfigurasi.
                 </span>
               </div>
-              <Link
-                href="/settings/email-gateway"
-                className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-500"
-              >
-                Buka SMTP
-              </Link>
+              {onOpenRedaksiTab ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenRedaksiTab();
+                  }}
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-500 cursor-pointer"
+                >
+                  Buka SMTP
+                </button>
+              ) : (
+                <Link
+                  href="/email-inbox?tab=redaksi"
+                  className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-500"
+                >
+                  Buka SMTP
+                </Link>
+              )}
             </div>
           )}
 
@@ -133,6 +163,40 @@ export function EmailReplyModal({
               <span>{error}</span>
             </div>
           )}
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Kirim Balasan Menggunakan Akun Email *
+            </label>
+            <select
+              value={senderAccountId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSenderAccountId(nextId);
+                if (nextId === "GLOBAL") {
+                  setReplyTo(email.account.emailAddress || gatewayFromEmail || "");
+                } else {
+                  const found = senderAccounts.find((a) => a.id === nextId);
+                  if (found) setReplyTo(found.emailAddress);
+                }
+              }}
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white"
+            >
+              {senderAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id} disabled={!acc.smtpReady}>
+                  {acc.label} ({acc.emailAddress})
+                  {acc.id === email.accountId ? " — Akun Penerima Asal" : ""}
+                  {!acc.smtpReady ? " [SMTP Belum Diset]" : ""}
+                </option>
+              ))}
+              {gatewayEnabled && gatewayConfigured && (
+                <option value="GLOBAL">
+                  SMTP Gateway Global ({gatewayFromEmail || "SMTP ACTIS"})
+                </option>
+              )}
+              {!canSend && <option value="">-- Belum ada pengirim SMTP siap --</option>}
+            </select>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

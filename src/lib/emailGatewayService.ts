@@ -1,6 +1,9 @@
 import nodemailer from "nodemailer";
 import { prisma } from "@/lib/prisma";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/backupCrypto";
+import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
+import { inferSmtpHostFromImap } from "@/lib/emailInboxTypes";
+import { getEmailGDriveSettings, syncSentEmailToGDrive } from "@/lib/emailGdriveSyncService";
 import {
   DEFAULT_CATEGORY_EMAIL_TEMPLATES,
   DOCUMENT_CATEGORY_LABELS,
@@ -15,6 +18,7 @@ import {
   type EmailEncryptionMode,
   type EmailGatewayPublicConfig,
   type EmailGatewayUserStatus,
+  type SenderEmailAccountOption,
 } from "@/lib/emailGatewayTypes";
 
 export const EMAIL_GATEWAY_SETTING_KEY = "actis_email_gateway_v1";
@@ -228,17 +232,60 @@ export async function getAdminEmailGatewayConfig(): Promise<EmailGatewayPublicCo
   };
 }
 
+export async function listAvailableSenderAccounts(): Promise<SenderEmailAccountOption[]> {
+  const rows = await prisma.emailInboxAccount.findMany({
+    where: { is_active: true },
+    orderBy: [{ is_default_sender: "desc" }, { label: "asc" }],
+  });
+
+  return rows.map((acc) => {
+    const smtpHost = sanitizeEmailHeader(
+      acc.smtp_host || inferSmtpHostFromImap(acc.imap_host, acc.provider_preset)
+    );
+    const enc = normalizeEncryption(acc.smtp_encryption, acc.smtp_port || 465);
+    const port = normalizePort(acc.smtp_port, enc);
+    const hasPass = Boolean(acc.smtp_password_enc || acc.password_enc);
+    const smtpReady = Boolean(
+      smtpHost &&
+        !isRestrictedNetworkTarget(smtpHost) &&
+        isValidEmailAddress(acc.email_address) &&
+        hasPass
+    );
+
+    return {
+      id: acc.id,
+      label: acc.label,
+      emailAddress: acc.email_address,
+      ownerName: acc.owner_name || "",
+      colorTag: acc.color_tag || "blue",
+      smtpHost,
+      smtpPort: port,
+      smtpEncryption: enc,
+      smtpFromName: acc.smtp_from_name || acc.label || acc.email_address,
+      smtpReady,
+      isDefaultSender: Boolean(acc.is_default_sender),
+    };
+  });
+}
+
 export async function getDocumentUserEmailGatewayStatus(): Promise<EmailGatewayUserStatus> {
-  const { record } = await getStoredEmailGatewayRecord();
+  const [{ record }, senderAccounts] = await Promise.all([
+    getStoredEmailGatewayRecord(),
+    listAvailableSenderAccounts(),
+  ]);
   const effectiveFromEmail = record.fromEmail || record.smtpUser;
+  const globalReady = isRecordConfigured({ ...record, fromEmail: effectiveFromEmail });
+  const anyAccountReady = senderAccounts.some((a) => a.smtpReady);
+
   return {
-    enabled: record.enabled,
-    isConfigured: isRecordConfigured({ ...record, fromEmail: effectiveFromEmail }),
+    enabled: record.enabled || anyAccountReady,
+    isConfigured: globalReady || anyAccountReady,
     fromName: record.fromName,
     fromEmail: effectiveFromEmail,
     defaultCc: record.defaultCc,
     signatureText: record.signatureText,
     categoryTemplates: record.categoryTemplates,
+    senderAccounts,
   };
 }
 
@@ -419,6 +466,11 @@ export async function resolveDraftConfigForTest(
 }
 
 function createNodemailerTransport(config: DecryptedEmailGatewayConfig) {
+  if (!config.smtpHost || isRestrictedNetworkTarget(config.smtpHost)) {
+    throw new Error(
+      "Host SMTP tidak valid atau ditolak demi keamanan (alamat internal/loopback terlarang)."
+    );
+  }
   const isSsl = config.encryption === "ssl";
   const isTls = config.encryption === "tls";
 
@@ -606,4 +658,249 @@ export function getCategoryLabel(category: string | undefined): string {
   return (
     DOCUMENT_CATEGORY_LABELS[category as DocumentEmailCategory] || category
   );
+}
+
+async function resolveAccountAsGatewayConfig(
+  accountId: string
+): Promise<{ accountId: string; config: DecryptedEmailGatewayConfig }> {
+  const acc = await prisma.emailInboxAccount.findUnique({ where: { id: accountId } });
+  if (!acc || !acc.is_active) {
+    throw new Error("Akun email pengirim yang dipilih tidak ditemukan atau sedang nonaktif.");
+  }
+
+  const smtpHost = sanitizeEmailHeader(
+    acc.smtp_host || inferSmtpHostFromImap(acc.imap_host, acc.provider_preset)
+  );
+  if (!smtpHost) {
+    throw new Error(`Akun '${acc.email_address}' belum memiliki Host Server SMTP.`);
+  }
+  if (isRestrictedNetworkTarget(smtpHost)) {
+    throw new Error("Host SMTP akun ditolak demi keamanan (target internal/loopback terlarang).");
+  }
+
+  const enc = normalizeEncryption(acc.smtp_encryption, acc.smtp_port || 465);
+  const smtpPort = normalizePort(acc.smtp_port, enc);
+  const smtpUser = sanitizeEmailHeader(acc.smtp_username || acc.username || acc.email_address);
+  const smtpPass =
+    decryptSecret(acc.smtp_password_enc) || decryptSecret(acc.password_enc) || "";
+
+  if (!smtpUser || !smtpPass) {
+    throw new Error(
+      `Kredensial username/password SMTP akun '${acc.email_address}' belum lengkap.`
+    );
+  }
+
+  const globalCfg = await getDecryptedEmailGatewayConfig();
+  return {
+    accountId: acc.id,
+    config: {
+      ...globalCfg,
+      enabled: true,
+      smtpHost,
+      smtpPort,
+      encryption: enc,
+      smtpUser,
+      smtpPass,
+      fromName: sanitizeEmailHeader(acc.smtp_from_name || acc.label || acc.email_address),
+      fromEmail: acc.email_address,
+      replyTo: acc.email_address,
+      rejectUnauthorized: acc.smtp_reject_unauthorized !== false,
+      isConfigured: true,
+    },
+  };
+}
+
+export async function testAccountSmtpConnection(params: {
+  smtpHost: string;
+  smtpPort?: number | string;
+  smtpEncryption?: EmailEncryptionMode;
+  smtpRejectUnauthorized?: boolean;
+  smtpUsername: string;
+  smtpPassword?: string;
+  fallbackImapPassword?: string;
+  fromEmail?: string;
+  existingAccountId?: string;
+}): Promise<void> {
+  const enc = normalizeEncryption(params.smtpEncryption, Number(params.smtpPort));
+  const port = normalizePort(params.smtpPort, enc);
+  const host = sanitizeEmailHeader(params.smtpHost || "");
+  const user = sanitizeEmailHeader(params.smtpUsername || "");
+
+  let pass =
+    typeof params.smtpPassword === "string" &&
+    params.smtpPassword.trim() !== "" &&
+    !isPlaceholderMask(params.smtpPassword)
+      ? params.smtpPassword
+      : typeof params.fallbackImapPassword === "string" &&
+          params.fallbackImapPassword.trim() !== "" &&
+          !isPlaceholderMask(params.fallbackImapPassword)
+        ? params.fallbackImapPassword
+        : "";
+
+  if (!pass && params.existingAccountId) {
+    const existing = await prisma.emailInboxAccount.findUnique({
+      where: { id: params.existingAccountId },
+      select: { smtp_password_enc: true, password_enc: true },
+    });
+    pass =
+      decryptSecret(existing?.smtp_password_enc) ||
+      decryptSecret(existing?.password_enc) ||
+      "";
+  }
+
+  if (!host || !user || !pass) {
+    throw new Error("Host SMTP, Username, dan Password wajib diisi untuk tes SMTP.");
+  }
+  if (isRestrictedNetworkTarget(host)) {
+    throw new Error("Host SMTP ditolak demi keamanan (alamat internal/loopback terlarang).");
+  }
+
+  const globalCfg = await getDecryptedEmailGatewayConfig();
+  await verifySmtpConnection({
+    ...globalCfg,
+    enabled: true,
+    smtpHost: host,
+    smtpPort: port,
+    encryption: enc,
+    smtpUser: user,
+    smtpPass: pass,
+    fromEmail: params.fromEmail || user,
+    rejectUnauthorized: params.smtpRejectUnauthorized !== false,
+    isConfigured: true,
+  });
+}
+
+export async function sendEmailAndArchive(
+  params: SendGatewayEmailParams & {
+    senderAccountId?: string | null;
+    category?: string | null;
+    documentNumber?: string | null;
+    sentByName: string;
+    sentById?: string | null;
+  }
+): Promise<
+  SendGatewayEmailResult & {
+    sentEmailId: string;
+    usedSenderEmail: string;
+    usedSenderName: string;
+  }
+> {
+  let accountIdForArchive: string | null = null;
+  let effectiveConfig: DecryptedEmailGatewayConfig;
+
+  const requestedAccId =
+    typeof params.senderAccountId === "string" ? params.senderAccountId.trim() : "";
+
+  if (requestedAccId && requestedAccId !== "GLOBAL") {
+    const resolved = await resolveAccountAsGatewayConfig(requestedAccId);
+    accountIdForArchive = resolved.accountId;
+    effectiveConfig = resolved.config;
+  } else {
+    const globalCfg = await getDecryptedEmailGatewayConfig();
+    if (globalCfg.enabled && globalCfg.isConfigured) {
+      effectiveConfig = globalCfg;
+    } else {
+      // Smart fallback to configured default sender account if global SMTP isn't configured
+      const senderOpts = await listAvailableSenderAccounts();
+      const readyDefault =
+        senderOpts.find((a) => a.isDefaultSender && a.smtpReady) ||
+        senderOpts.find((a) => a.smtpReady);
+      if (!readyDefault) {
+        effectiveConfig = globalCfg; // triggers clear gateway configuration error
+      } else {
+        const resolved = await resolveAccountAsGatewayConfig(readyDefault.id);
+        accountIdForArchive = resolved.accountId;
+        effectiveConfig = resolved.config;
+      }
+    }
+  }
+
+  const toEntries = parseEmailAddressList(params.to).map((address) => ({
+    name: "",
+    address: address.toLowerCase(),
+  }));
+  const ccEntries = parseEmailAddressList(params.cc).map((address) => ({
+    name: "",
+    address: address.toLowerCase(),
+  }));
+  const recipientSummary = [...toEntries, ...ccEntries]
+    .map((x) => x.address)
+    .join(", ");
+  const attNames = Array.isArray(params.attachments)
+    ? params.attachments.map((a) => a.filename).filter(Boolean)
+    : [];
+  const cleanBody = String(params.bodyText || "").trim();
+  const snippet = cleanBody.replace(/\s+/g, " ").slice(0, 220);
+
+  let sendResult: SendGatewayEmailResult;
+  try {
+    sendResult = await sendGatewayEmail(params, effectiveConfig);
+  } catch (err: any) {
+    await prisma.sentEmail
+      .create({
+        data: {
+          account_id: accountIdForArchive,
+          sender_name: effectiveConfig.fromName || "ACTIS Operations",
+          sender_email: effectiveConfig.fromEmail || effectiveConfig.smtpUser || "-",
+          reply_to: params.replyTo || effectiveConfig.replyTo || null,
+          to_addresses: JSON.stringify(toEntries),
+          cc_addresses: JSON.stringify(ccEntries),
+          recipient_summary: recipientSummary.slice(0, 2000),
+          subject: sanitizeEmailHeader(params.subject || "(Tanpa Subjek)").slice(0, 500),
+          category: params.category || "compose",
+          document_number: params.documentNumber || null,
+          snippet,
+          body_text: cleanBody,
+          attachment_names: JSON.stringify(attNames),
+          attachment_count: attNames.length,
+          status: "FAILED",
+          error_message: err instanceof Error ? err.message : String(err || "Send error"),
+          sent_by: params.sentByName,
+          sent_by_id: params.sentById || null,
+          gdrive_status: "SKIPPED",
+        },
+      })
+      .catch(() => {});
+    throw err;
+  }
+
+  const gdriveSettings = await getEmailGDriveSettings().catch(() => null);
+  const sentRow = await prisma.sentEmail.create({
+    data: {
+      account_id: accountIdForArchive,
+      sender_name: effectiveConfig.fromName || "ACTIS Operations",
+      sender_email: effectiveConfig.fromEmail || effectiveConfig.smtpUser || "-",
+      reply_to: params.replyTo || effectiveConfig.replyTo || null,
+      to_addresses: JSON.stringify(toEntries),
+      cc_addresses: JSON.stringify(ccEntries),
+      recipient_summary: recipientSummary.slice(0, 2000),
+      subject: sanitizeEmailHeader(params.subject || "(Tanpa Subjek)").slice(0, 500),
+      category: params.category || "compose",
+      document_number: params.documentNumber || null,
+      snippet,
+      body_text: cleanBody,
+      html_body_safe: params.htmlBody || null,
+      attachment_names: JSON.stringify(attNames),
+      attachment_count: attNames.length,
+      message_id: sendResult.messageId || null,
+      status: "SENT",
+      sent_by: params.sentByName,
+      sent_by_id: params.sentById || null,
+      gdrive_status:
+        gdriveSettings && gdriveSettings.enabled && gdriveSettings.autoSyncSent
+          ? "PENDING"
+          : "SKIPPED",
+    },
+  });
+
+  if (gdriveSettings && gdriveSettings.enabled && gdriveSettings.autoSyncSent) {
+    syncSentEmailToGDrive(sentRow.id).catch(() => {});
+  }
+
+  return {
+    ...sendResult,
+    sentEmailId: sentRow.id,
+    usedSenderEmail: effectiveConfig.fromEmail,
+    usedSenderName: effectiveConfig.fromName,
+  };
 }

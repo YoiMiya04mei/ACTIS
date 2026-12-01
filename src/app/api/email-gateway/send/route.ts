@@ -4,7 +4,7 @@ import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { getAllowedMenusForRole, getStoredAccessLevels } from "@/lib/accessLevelsStore";
 import {
   getCategoryLabel,
-  sendGatewayEmail,
+  sendEmailAndArchive,
   type EmailGatewayAttachmentInput,
 } from "@/lib/emailGatewayService";
 import { parseEmailAddressList } from "@/lib/emailGatewayTypes";
@@ -45,6 +45,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = (await request.json().catch(() => null)) as {
+      senderAccountId?: string;
       to?: string | string[];
       cc?: string | string[];
       replyTo?: string;
@@ -74,7 +75,8 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const result = await sendGatewayEmail({
+    const result = await sendEmailAndArchive({
+      senderAccountId: body.senderAccountId,
       to: body.to || "",
       cc: body.cc,
       replyTo: body.replyTo,
@@ -82,6 +84,10 @@ export async function POST(request: NextRequest) {
       bodyText: body.bodyText || "",
       htmlBody: body.htmlBody,
       attachments,
+      category: body.category || "document",
+      documentNumber: body.documentNumber || null,
+      sentByName: auth.user.nama,
+      sentById: auth.user.id,
     });
 
     const recipientsText = parseEmailAddressList(body.to).join(", ");
@@ -96,7 +102,7 @@ export async function POST(request: NextRequest) {
       email: auth.user.email,
       ip_address: clientIp,
       tipe: "DOCUMENT",
-      aktifitas: `Mengirim email ${catLabel}${docNo} ke ${recipientsText}`,
+      aktifitas: `Mengirim email ${catLabel}${docNo} ke ${recipientsText} via ${result.usedSenderEmail}`,
       detail: `Subjek: ${String(body.subject || "").slice(0, 120)}${
         attachments.length > 0 ? ` | Lampiran: ${attachments[0].filename}` : ""
       }`,
@@ -105,7 +111,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: `Email berhasil dikirim ke ${recipientsText}.`,
+      message: `Email berhasil dikirim via ${result.usedSenderEmail} ke ${recipientsText}.`,
       data: result,
     });
   } catch (err) {
