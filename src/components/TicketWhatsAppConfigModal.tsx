@@ -188,6 +188,9 @@ export default function TicketWhatsAppConfigModal({
         const json = await res.json();
         if (json?.success && json.data?.builtinStatus) {
           setBuiltinStatus(json.data.builtinStatus);
+          if (Array.isArray(json.data.config?.savedGroups)) {
+            setSavedGroups(json.data.config.savedGroups);
+          }
           if (json.data.builtinStatus.status === "connected") {
             setFeedback({
               type: "success",
@@ -195,7 +198,7 @@ export default function TicketWhatsAppConfigModal({
                 json.data.builtinStatus.connectedName ||
                 json.data.builtinStatus.connectedPhone ||
                 "Perangkat Tertaut"
-              }! Klik "Ambil Daftar Grup WA" untuk memilih grup tujuan.`,
+              }! Daftar grup otomatis disinkronkan.`,
             });
           }
         }
@@ -405,22 +408,72 @@ export default function TicketWhatsAppConfigModal({
     });
   };
 
-  const handleAddManualTarget = () => {
-    const id = manualGroupId.trim();
-    if (!id) return;
-    const name = manualGroupName.trim() || id;
+  const handleAddManualTarget = async () => {
+    const rawInput = manualGroupId.trim();
+    if (!rawInput) return;
+
+    // Jika pengguna menempelkan link undangan grup WhatsApp (chat.whatsapp.com/...), resolve otomatis ke ID @g.us
+    if (/chat\.whatsapp\.com\//i.test(rawInput)) {
+      setFeedback(null);
+      setFetchingGroups(true);
+      try {
+        const res = await fetch("/api/orders/whatsapp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "resolve_group",
+            inviteLink: rawInput,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success || !json.data?.group) {
+          setFeedback({
+            type: "error",
+            text:
+              json.error ||
+              "Gagal membaca link undangan grup WhatsApp tersebut.",
+          });
+          return;
+        }
+        const resolved: WaGroupInfo = json.data.group;
+        if (Array.isArray(json.data.savedGroups)) {
+          setSavedGroups(json.data.savedGroups);
+        }
+        setSelectedTargets((prev) =>
+          prev.some((t) => t.id === resolved.id)
+            ? prev
+            : [...prev, { id: resolved.id, name: resolved.name || resolved.id }]
+        );
+        setManualGroupId("");
+        setManualGroupName("");
+        setFeedback({
+          type: "success",
+          text: json.message || `Grup "${resolved.name}" berhasil ditambahkan dan dipilih.`,
+        });
+      } catch {
+        setFeedback({
+          type: "error",
+          text: "Terjadi kesalahan saat membaca link undangan grup WhatsApp.",
+        });
+      } finally {
+        setFetchingGroups(false);
+      }
+      return;
+    }
+
+    const name = manualGroupName.trim() || rawInput;
     const nextItem: WaGroupInfo = {
-      id,
+      id: rawInput,
       name,
       source: "manual",
       addedAt: new Date().toISOString(),
     };
     setSavedGroups((prev) => {
-      const filtered = prev.filter((g) => g.id !== id);
+      const filtered = prev.filter((g) => g.id !== rawInput);
       return [nextItem, ...filtered];
     });
     setSelectedTargets((prev) =>
-      prev.some((t) => t.id === id) ? prev : [...prev, { id, name }]
+      prev.some((t) => t.id === rawInput) ? prev : [...prev, { id: rawInput, name }]
     );
     setManualGroupId("");
     setManualGroupName("");
@@ -1301,7 +1354,7 @@ export default function TicketWhatsAppConfigModal({
                     type="text"
                     value={manualGroupId}
                     onChange={(e) => setManualGroupId(e.target.value)}
-                    placeholder="Tambah manual ID Grup (...@g.us) / No. WA"
+                    placeholder="ID Grup (...@g.us), No. WA, atau Link Undangan (chat.whatsapp.com/...)"
                     className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
                   />
                   <input

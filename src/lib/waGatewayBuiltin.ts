@@ -22,10 +22,14 @@ interface BuiltinWaRuntime {
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   connectPromise: Promise<WaBuiltinConnectionState> | null;
   eventWaiters: Array<() => void>;
+  discoveredGroups: Map<string, WaGroupInfo>;
+  hydratingJids: Map<string, number>;
+  persistTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const SESSION_DIR = path.join(process.cwd(), "data", "wa-gateway-session");
 const CREDS_FILE = path.join(SESSION_DIR, "creds.json");
+const KNOWN_GROUPS_FILE = path.join(SESSION_DIR, "known-groups.json");
 
 const silentLogger = pino({ level: "silent" });
 
@@ -34,6 +38,51 @@ function hasStoredCredsOnDisk(): boolean {
     return fs.existsSync(CREDS_FILE);
   } catch {
     return false;
+  }
+}
+
+function loadKnownGroupsFromDisk(): Map<string, WaGroupInfo> {
+  const map = new Map<string, WaGroupInfo>();
+  try {
+    if (!fs.existsSync(KNOWN_GROUPS_FILE)) return map;
+    const raw = fs.readFileSync(KNOWN_GROUPS_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        const id = String(row.id || "").trim();
+        if (!id.endsWith("@g.us")) continue;
+        map.set(id, {
+          id,
+          name: String(row.name || id).trim() || id,
+          participantsCount:
+            typeof row.participantsCount === "number"
+              ? row.participantsCount
+              : undefined,
+          source: "actis_builtin",
+          addedAt:
+            typeof row.addedAt === "string"
+              ? row.addedAt
+              : new Date().toISOString(),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("[WA-Builtin] Failed to read known-groups cache:", err);
+  }
+  return map;
+}
+
+function writeKnownGroupsToDisk(groups: Map<string, WaGroupInfo>): void {
+  try {
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+    const list = Array.from(groups.values())
+      .sort((a, b) => a.name.localeCompare(b.name, "id-ID"))
+      .slice(0, 200);
+    fs.writeFileSync(KNOWN_GROUPS_FILE, JSON.stringify(list, null, 2), "utf8");
+  } catch (err) {
+    console.warn("[WA-Builtin] Failed to write known-groups cache:", err);
   }
 }
 
@@ -65,9 +114,112 @@ function getRuntime(): BuiltinWaRuntime {
       reconnectTimer: null,
       connectPromise: null,
       eventWaiters: [],
+      discoveredGroups: loadKnownGroupsFromDisk(),
+      hydratingJids: new Map(),
+      persistTimer: null,
     };
   }
   return globalForWa.__actisWaBuiltin;
+}
+
+function schedulePersistGroupsToDb(rt: BuiltinWaRuntime): void {
+  if (rt.persistTimer) {
+    clearTimeout(rt.persistTimer);
+  }
+  rt.persistTimer = setTimeout(async () => {
+    rt.persistTimer = null;
+    try {
+      const liveGroups = getDiscoveredBuiltinGroups();
+      if (liveGroups.length === 0) return;
+      const { syncDiscoveredBuiltinGroups } = await import(
+        "@/lib/waGatewayService"
+      );
+      await syncDiscoveredBuiltinGroups(liveGroups);
+    } catch (err) {
+      console.warn("[WA-Builtin] Background group sync deferred:", err);
+    }
+  }, 1200);
+}
+
+function recordDiscoveredGroup(
+  rt: BuiltinWaRuntime,
+  input: {
+    id?: string | null;
+    name?: string | null;
+    participantsCount?: number;
+  },
+  syncToDb = true
+): boolean {
+  const id = String(input.id || "").trim();
+  if (!id || !id.endsWith("@g.us")) return false;
+
+  const incomingName = typeof input.name === "string" ? input.name.trim() : "";
+  const prev = rt.discoveredGroups.get(id);
+
+  // Jangan timpa nama grup asli dengan JID mentah
+  const resolvedName =
+    incomingName && incomingName !== id
+      ? incomingName
+      : prev?.name || id;
+
+  const nextCount =
+    typeof input.participantsCount === "number" && input.participantsCount > 0
+      ? input.participantsCount
+      : prev?.participantsCount;
+
+  const changed =
+    !prev ||
+    prev.name !== resolvedName ||
+    prev.participantsCount !== nextCount;
+
+  rt.discoveredGroups.set(id, {
+    id,
+    name: resolvedName,
+    participantsCount: nextCount,
+    source: "actis_builtin",
+    addedAt: prev?.addedAt || new Date().toISOString(),
+  });
+
+  if (changed) {
+    writeKnownGroupsToDisk(rt.discoveredGroups);
+    if (syncToDb) {
+      schedulePersistGroupsToDb(rt);
+    }
+  }
+  return changed;
+}
+
+async function hydrateGroupMetadata(
+  rt: BuiltinWaRuntime,
+  sock: BaileysSocket,
+  jid: string,
+  force = false
+): Promise<WaGroupInfo | null> {
+  const cleanJid = jid.trim();
+  if (!cleanJid.endsWith("@g.us")) return null;
+
+  const lastAttempt = rt.hydratingJids.get(cleanJid) || 0;
+  if (!force && Date.now() - lastAttempt < 20_000) {
+    return rt.discoveredGroups.get(cleanJid) || null;
+  }
+
+  rt.hydratingJids.set(cleanJid, Date.now());
+  try {
+    const meta = await sock.groupMetadata(cleanJid);
+    if (meta?.id) {
+      recordDiscoveredGroup(rt, {
+        id: meta.id,
+        name: meta.subject || meta.id,
+        participantsCount: Array.isArray(meta.participants)
+          ? meta.participants.length
+          : meta.size,
+      });
+      return rt.discoveredGroups.get(meta.id) || null;
+    }
+  } catch {
+    // Abaikan jika grup sudah keluar atau metadata belum tersedia
+  }
+  return rt.discoveredGroups.get(cleanJid) || null;
 }
 
 function notifyWaiters(rt: BuiltinWaRuntime): void {
@@ -124,14 +276,126 @@ function extractPhoneFromJid(jid?: string | null): string | null {
 function teardownSocket(rt: BuiltinWaRuntime): void {
   if (rt.sock) {
     try {
-      rt.sock.ev.removeAllListeners("connection.update");
-      rt.sock.ev.removeAllListeners("creds.update");
+      const events = [
+        "connection.update",
+        "creds.update",
+        "groups.upsert",
+        "groups.update",
+        "group-participants.update",
+        "chats.upsert",
+        "chats.update",
+        "messaging-history.set",
+        "messages.upsert",
+      ] as const;
+      for (const evName of events) {
+        rt.sock.ev.removeAllListeners(evName);
+      }
       rt.sock.ws.close();
     } catch {
       // Ignore cleanup errors on already-closed sockets
     }
     rt.sock = null;
   }
+}
+
+function registerGroupDiscoveryListeners(
+  rt: BuiltinWaRuntime,
+  sock: BaileysSocket
+): void {
+  // 1. Grup baru dibuat atau bot ditambahkan ke grup baru
+  sock.ev.on("groups.upsert", (groups) => {
+    if (rt.sock !== sock) return;
+    for (const grp of groups || []) {
+      const saved = recordDiscoveredGroup(rt, {
+        id: grp.id,
+        name: grp.subject || grp.id,
+        participantsCount: Array.isArray(grp.participants)
+          ? grp.participants.length
+          : grp.size,
+      });
+      if ((!grp.subject || !grp.participants?.length) && grp.id) {
+        hydrateGroupMetadata(rt, sock, grp.id, saved).catch(() => {});
+      }
+    }
+  });
+
+  // 2. Perubahan nama/metadata grup atau dirty-bit auto refresh
+  sock.ev.on("groups.update", (updates) => {
+    if (rt.sock !== sock) return;
+    for (const upd of updates || []) {
+      if (!upd.id) continue;
+      recordDiscoveredGroup(rt, {
+        id: upd.id,
+        name: upd.subject || undefined,
+        participantsCount: Array.isArray(upd.participants)
+          ? upd.participants.length
+          : upd.size,
+      });
+      const existing = rt.discoveredGroups.get(upd.id);
+      if (!existing || existing.name === existing.id) {
+        hydrateGroupMetadata(rt, sock, upd.id).catch(() => {});
+      }
+    }
+  });
+
+  // 3. Anggota ditambahkan/keluar dari grup -> pastikan grup baru ikut tercatat & terhidrasi
+  sock.ev.on("group-participants.update", (ev) => {
+    if (rt.sock !== sock || !ev.id) return;
+    const existing = rt.discoveredGroups.get(ev.id);
+    if (!existing || existing.name === existing.id) {
+      hydrateGroupMetadata(rt, sock, ev.id, true).catch(() => {});
+    }
+  });
+
+  // 4. Sinkronisasi chat baru / update chat grup
+  const handleChatsList = (
+    chats: Array<{ id?: string | null; name?: string | null }>
+  ) => {
+    if (rt.sock !== sock) return;
+    for (const chat of chats || []) {
+      const chatId = chat.id || "";
+      if (!chatId.endsWith("@g.us")) continue;
+      recordDiscoveredGroup(rt, {
+        id: chatId,
+        name: chat.name || chatId,
+      });
+      const existing = rt.discoveredGroups.get(chatId);
+      if (!existing || existing.name === existing.id) {
+        hydrateGroupMetadata(rt, sock, chatId).catch(() => {});
+      }
+    }
+  };
+
+  sock.ev.on("chats.upsert", (chats) => handleChatsList(chats));
+  sock.ev.on("chats.update", (chats) => handleChatsList(chats));
+
+  // 5. History sync (INITIAL_BOOTSTRAP / RECENT) membawa chat grup terkini
+  sock.ev.on("messaging-history.set", ({ chats }) => {
+    if (rt.sock !== sock) return;
+    handleChatsList(chats || []);
+  });
+
+  // 6. Setiap pesan/stub baru di grup (termasuk pembuatan grup di HP) langsung deteksi grupnya
+  sock.ev.on("messages.upsert", ({ messages }) => {
+    if (rt.sock !== sock) return;
+    for (const msg of messages || []) {
+      const jid = msg.key?.remoteJid || "";
+      if (!jid.endsWith("@g.us")) continue;
+      const stubSubject =
+        typeof msg.messageStubParameters?.[0] === "string" &&
+        msg.messageStubParameters[0] &&
+        !msg.messageStubParameters[0].startsWith("{")
+          ? msg.messageStubParameters[0]
+          : undefined;
+      if (stubSubject) {
+        recordDiscoveredGroup(rt, { id: jid, name: stubSubject });
+      }
+      const existing = rt.discoveredGroups.get(jid);
+      if (!existing || existing.name === existing.id) {
+        hydrateGroupMetadata(rt, sock, jid).catch(() => {});
+      }
+    }
+  });
 }
 
 async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
@@ -182,13 +446,13 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
     syncFullHistory: false,
     markOnlineOnConnect: false,
     generateHighQualityLinkPreview: false,
-    shouldSyncHistoryMessage: () => false,
     connectTimeoutMs: 25_000,
     defaultQueryTimeoutMs: 20_000,
     keepAliveIntervalMs: 25_000,
   });
 
   rt.sock = sock;
+  registerGroupDiscoveryListeners(rt, sock);
 
   sock.ev.on("creds.update", async () => {
     try {
@@ -246,6 +510,11 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
         lastError: null,
       };
       notifyWaiters(rt);
+
+      // Sinkronkan daftar grup terbaru segera setelah socket terhubung
+      fetchBuiltinWaGroups()
+        .then(() => schedulePersistGroupsToDb(rt))
+        .catch(() => {});
       return;
     }
 
@@ -274,6 +543,7 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
       if (isLoggedOut) {
         teardownSocket(rt);
         clearSessionDir();
+        rt.discoveredGroups.clear();
         rt.reconnectAttempts = 0;
         rt.state = {
           status: "disconnected",
@@ -340,6 +610,16 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
 }
 
 /**
+ * Mengembalikan cache grup WhatsApp yang ditemukan real-time pada sesi ACTIS Built-in.
+ */
+export function getDiscoveredBuiltinGroups(): WaGroupInfo[] {
+  const rt = getRuntime();
+  return Array.from(rt.discoveredGroups.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, "id-ID")
+  );
+}
+
+/**
  * Mengembalikan status terkini WhatsApp Gateway internal ACTIS (termasuk QR data URL bila siap dipindai).
  */
 export function getBuiltinWaStatus(): WaBuiltinConnectionState {
@@ -364,6 +644,7 @@ export async function connectBuiltinWa(options?: {
     clearReconnectTimer(rt);
     teardownSocket(rt);
     clearSessionDir();
+    rt.discoveredGroups.clear();
     rt.reconnectAttempts = 0;
     rt.state = createInitialState();
   }
@@ -425,7 +706,6 @@ export async function requestBuiltinPairingCode(
     throw new Error("Socket WhatsApp gagal diinisialisasi.");
   }
 
-  // Beri jeda singkat agar handshake awal selesai sebelum requestPairingCode
   await new Promise((r) => setTimeout(r, 1200));
 
   const code = await rt.sock.requestPairingCode(digits);
@@ -471,6 +751,7 @@ export async function disconnectBuiltinWa(
 
   if (logout) {
     clearSessionDir();
+    rt.discoveredGroups.clear();
   }
 
   rt.state = {
@@ -489,7 +770,8 @@ export async function disconnectBuiltinWa(
 }
 
 /**
- * Mengambil seluruh daftar Grup WhatsApp yang diikuti oleh nomor gateway ACTIS.
+ * Mengambil seluruh daftar Grup WhatsApp yang diikuti oleh nomor gateway ACTIS,
+ * menggabungkan query participating groups, communities, serta live-discovered groups + groupMetadata hydration.
  */
 export async function fetchBuiltinWaGroups(): Promise<WaGroupInfo[]> {
   const rt = getRuntime();
@@ -506,19 +788,112 @@ export async function fetchBuiltinWaGroups(): Promise<WaGroupInfo[]> {
     );
   }
 
-  const groupMap = await rt.sock.groupFetchAllParticipating();
-  const list: WaGroupInfo[] = Object.values(groupMap || {}).map((grp) => ({
-    id: grp.id,
-    name: grp.subject || grp.id,
-    participantsCount: Array.isArray(grp.participants)
-      ? grp.participants.length
-      : undefined,
-    source: "actis_builtin",
-    addedAt: new Date().toISOString(),
-  }));
+  const sock = rt.sock;
+  const freshIds = new Set<string>();
 
-  list.sort((a, b) => a.name.localeCompare(b.name, "id-ID"));
-  return list;
+  type ParticipatingMap = Awaited<
+    ReturnType<BaileysSocket["groupFetchAllParticipating"]>
+  >;
+
+  const emptyMap: ParticipatingMap = {};
+  const [groupMap, communityMap] = await Promise.all([
+    sock.groupFetchAllParticipating(),
+    typeof sock.communityFetchAllParticipating === "function"
+      ? sock.communityFetchAllParticipating().catch(() => emptyMap)
+      : Promise.resolve(emptyMap),
+  ]);
+
+  for (const grp of [
+    ...Object.values(groupMap || {}),
+    ...Object.values(communityMap || {}),
+  ]) {
+    if (!grp?.id) continue;
+    freshIds.add(grp.id);
+    recordDiscoveredGroup(
+      rt,
+      {
+        id: grp.id,
+        name: grp.subject || grp.id,
+        participantsCount: Array.isArray(grp.participants)
+          ? grp.participants.length
+          : grp.size,
+      },
+      false
+    );
+  }
+
+  // Hidrasi grup yang ditemukan lewat event pesan/chat/notifikasi tapi belum ikut returned dari participating IQ
+  const unhydratedOrMissing = Array.from(rt.discoveredGroups.values())
+    .filter((g) => !freshIds.has(g.id) || g.name === g.id)
+    .slice(0, 12);
+
+  if (unhydratedOrMissing.length > 0) {
+    await Promise.all(
+      unhydratedOrMissing.map((item) =>
+        hydrateGroupMetadata(rt, sock, item.id, true)
+      )
+    );
+  }
+
+  writeKnownGroupsToDisk(rt.discoveredGroups);
+  return getDiscoveredBuiltinGroups();
+}
+
+/**
+ * Mengubah link undangan grup WhatsApp (https://chat.whatsapp.com/...) menjadi ID grup (@g.us) dan nama grupnya.
+ */
+export async function resolveBuiltinGroupInvite(
+  inviteLinkOrCode: string
+): Promise<WaGroupInfo> {
+  const match = inviteLinkOrCode
+    .trim()
+    .match(/(?:chat\.whatsapp\.com\/(?:invite\/)?)?([A-Za-z0-9]{15,40})/i);
+
+  if (!match?.[1]) {
+    throw new Error(
+      "Format link undangan grup WhatsApp tidak valid (contoh: https://chat.whatsapp.com/ABCdef...)."
+    );
+  }
+
+  const rt = getRuntime();
+  if (rt.state.status !== "connected" || !rt.sock) {
+    if (hasStoredCredsOnDisk()) {
+      await connectBuiltinWa({ waitMs: 8000 });
+    }
+  }
+
+  if (rt.state.status !== "connected" || !rt.sock) {
+    throw new Error(
+      "WA Gateway ACTIS harus berstatus TERHUBUNG untuk membaca link undangan grup."
+    );
+  }
+
+  const meta = await rt.sock.groupGetInviteInfo(match[1]);
+  if (!meta?.id) {
+    throw new Error("Grup tidak ditemukan dari link undangan tersebut.");
+  }
+
+  recordDiscoveredGroup(
+    rt,
+    {
+      id: meta.id,
+      name: meta.subject || meta.id,
+      participantsCount: Array.isArray(meta.participants)
+        ? meta.participants.length
+        : meta.size,
+    },
+    true
+  );
+
+  return (
+    rt.discoveredGroups.get(meta.id) || {
+      id: meta.id,
+      name: meta.subject || meta.id,
+      participantsCount: meta.size,
+      source: "actis_builtin",
+      addedAt: new Date().toISOString(),
+    }
+  );
 }
 
 /**
@@ -554,6 +929,9 @@ export async function sendBuiltinWaMessage(
 
   try {
     const sent = await rt.sock.sendMessage(jid, { text });
+    if (jid.endsWith("@g.us") && !rt.discoveredGroups.has(jid)) {
+      hydrateGroupMetadata(rt, rt.sock, jid, true).catch(() => {});
+    }
     return {
       success: true,
       jid,
@@ -575,7 +953,7 @@ export async function sendBuiltinWaMessage(
 
 /**
  * Dipanggil saat server boot via instrumentation.ts:
- * Menyambungkan ulang WA Built-in otomatis hanya jika sebelumnya sudah pernah tertaut dan aktif.
+ * Menyambungkan ulang WA Built-in otomatis bila sesi pernah tertaut agar grup baru terus tersinkronkan real-time.
  */
 export async function ensureWaGatewayAutoConnect(): Promise<void> {
   if (!hasStoredCredsOnDisk()) return;
@@ -583,7 +961,7 @@ export async function ensureWaGatewayAutoConnect(): Promise<void> {
   try {
     const { getTicketWaRawConfig } = await import("@/lib/waGatewayService");
     const cfg = await getTicketWaRawConfig();
-    if (cfg.enabled && cfg.provider === "actis_builtin") {
+    if (cfg.provider === "actis_builtin") {
       connectBuiltinWa({ waitMs: 4000 }).catch((err) => {
         console.warn("[WA-Builtin] Startup auto-connect deferred:", err);
       });

@@ -485,6 +485,39 @@ async function appendTicketWaSendLog(entry: Omit<TicketWaSendLog, "id" | "timest
   }
 }
 
+export async function syncDiscoveredBuiltinGroups(
+  liveGroups: WaGroupInfo[]
+): Promise<{ savedGroups: WaGroupInfo[]; newlyAddedCount: number }> {
+  const stored = await getTicketWaRawConfig();
+  if (stored.provider !== "actis_builtin" || liveGroups.length === 0) {
+    return { savedGroups: stored.savedGroups, newlyAddedCount: 0 };
+  }
+
+  const prevIds = new Set(stored.savedGroups.map((g) => g.id));
+  const newlyAddedCount = liveGroups.filter((g) => !prevIds.has(g.id)).length;
+  const merged = mergeSavedGroups(stored.savedGroups, liveGroups);
+
+  const hasDiff =
+    newlyAddedCount > 0 ||
+    merged.length !== stored.savedGroups.length ||
+    merged.some((grp, idx) => {
+      const prev = stored.savedGroups[idx];
+      return (
+        !prev ||
+        prev.id !== grp.id ||
+        prev.name !== grp.name ||
+        prev.participantsCount !== grp.participantsCount
+      );
+    });
+
+  if (hasDiff) {
+    const updated = await saveTicketWaConfig({ savedGroups: merged });
+    return { savedGroups: updated.savedGroups, newlyAddedCount };
+  }
+
+  return { savedGroups: stored.savedGroups, newlyAddedCount: 0 };
+}
+
 export async function fetchAndPersistProviderGroups(override?: {
   provider?: unknown;
   onPremiseEngine?: unknown;
@@ -498,12 +531,15 @@ export async function fetchAndPersistProviderGroups(override?: {
   const res = await fetchGroupsViaWaProvider(creds);
 
   if (res.success && res.groups.length > 0) {
+    const prevIds = new Set(stored.savedGroups.map((g) => g.id));
+    const newlyAddedCount = res.groups.filter((g) => !prevIds.has(g.id)).length;
     const merged = mergeSavedGroups(stored.savedGroups, res.groups);
     await saveTicketWaConfig({ savedGroups: merged });
     return {
       success: true,
       groups: res.groups,
       savedGroups: merged,
+      newlyAddedCount,
     };
   }
 
@@ -511,6 +547,7 @@ export async function fetchAndPersistProviderGroups(override?: {
     success: res.success,
     groups: res.groups,
     savedGroups: stored.savedGroups,
+    newlyAddedCount: 0,
     error: res.error,
   };
 }

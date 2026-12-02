@@ -4,8 +4,11 @@ import { parseUserAgent, recordActivity } from "@/lib/activityLogService";
 import {
   connectBuiltinWa,
   disconnectBuiltinWa,
+  fetchBuiltinWaGroups,
   getBuiltinWaStatus,
+  getDiscoveredBuiltinGroups,
   requestBuiltinPairingCode,
+  resolveBuiltinGroupInvite,
 } from "@/lib/waGatewayBuiltin";
 import {
   fetchAndPersistProviderGroups,
@@ -14,6 +17,7 @@ import {
   saveTicketWaConfig,
   sendManualOrdersWhatsApp,
   sendTicketWaTestNotification,
+  syncDiscoveredBuiltinGroups,
 } from "@/lib/waGatewayService";
 
 export const dynamic = "force-dynamic";
@@ -34,11 +38,33 @@ export async function GET(request: NextRequest) {
   if (!auth.ok) return auth.response;
 
   try {
-    const [config, builtinStatus, logs] = await Promise.all([
+    let [config, builtinStatus, logs] = await Promise.all([
       getTicketWaPublicConfig(),
       Promise.resolve(getBuiltinWaStatus()),
       getTicketWaSendLogs(),
     ]);
+
+    // Sinkronkan grup baru secara live bila WA Built-in ACTIS sedang terhubung
+    if (config.provider === "actis_builtin" && builtinStatus.status === "connected") {
+      try {
+        const liveGroups = await Promise.race([
+          fetchBuiltinWaGroups(),
+          new Promise<ReturnType<typeof getDiscoveredBuiltinGroups>>((resolve) =>
+            setTimeout(() => resolve(getDiscoveredBuiltinGroups()), 3000)
+          ),
+        ]);
+        if (liveGroups.length > 0) {
+          const synced = await syncDiscoveredBuiltinGroups(liveGroups);
+          config = { ...config, savedGroups: synced.savedGroups };
+        }
+      } catch {
+        const fallbackGroups = getDiscoveredBuiltinGroups();
+        if (fallbackGroups.length > 0) {
+          const synced = await syncDiscoveredBuiltinGroups(fallbackGroups);
+          config = { ...config, savedGroups: synced.savedGroups };
+        }
+      }
+    }
 
     return NextResponse.json({
       success: true,
@@ -255,6 +281,29 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    if (action === "resolve_group") {
+      const inviteLink =
+        typeof body.inviteLink === "string" ? body.inviteLink.trim() : "";
+      if (!inviteLink) {
+        return NextResponse.json(
+          { success: false, error: "Link undangan grup wajib diisi." },
+          { status: 400 }
+        );
+      }
+
+      const resolved = await resolveBuiltinGroupInvite(inviteLink);
+      const synced = await syncDiscoveredBuiltinGroups([resolved]);
+
+      return NextResponse.json({
+        success: true,
+        message: `Grup "${resolved.name}" (${resolved.id}) berhasil dikenali dan ditambahkan.`,
+        data: {
+          group: resolved,
+          savedGroups: synced.savedGroups,
+        },
+      });
+    }
+
     if (action === "fetch_groups") {
       const res = await fetchAndPersistProviderGroups({
         provider: body.provider,
@@ -276,12 +325,18 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      const newInfo =
+        res.newlyAddedCount > 0
+          ? ` (${res.newlyAddedCount} grup baru ditambahkan)`
+          : " (seluruh grup aktif sudah terbaru)";
+
       return NextResponse.json({
         success: true,
-        message: `Berhasil memuat ${res.groups.length} grup WhatsApp.`,
+        message: `Berhasil memuat ${res.groups.length} grup WhatsApp${newInfo}.`,
         data: {
           groups: res.groups,
           savedGroups: res.savedGroups,
+          newlyAddedCount: res.newlyAddedCount,
         },
       });
     }

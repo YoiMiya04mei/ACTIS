@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.60",
+      "date": "2026-12-02T14:39:45+07:00",
+      "title": "Auto-Sync Grup Baru WhatsApp Real-Time & Link Undangan Grup",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Tambahkan listener event Baileys real-time (groups.upsert, groups.update, group-participants.update, chats.upsert, chats.update, messaging-history.set, messages.upsert) serta hidrasi groupMetadata agar grup WhatsApp yang baru dibuat otomatis terbaca di ACTIS"
+        },
+        {
+          "type": "improve",
+          "text": "Aktifkan sinkronisasi chat terbaru saat startup/koneksi dan auto-refresh daftar grup saat membuka modal WA Gateway serta dukung resolve link undangan grup chat.whatsapp.com"
+        }
+      ]
+    },
+    {
       "version": "1.2.59",
       "date": "2026-12-02T11:30:29+07:00",
       "title": "Multi-Select Grup Blast WA Gateway tanpa Utama/Ekstra",
