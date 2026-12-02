@@ -94,6 +94,8 @@ export interface WaBuiltinConnectionState {
   hasStoredCreds: boolean;
   lastConnectedAt: string | null;
   lastError: string | null;
+  lastGroupSyncAt?: string | null;
+  lastGroupSyncError?: string | null;
 }
 
 export interface TicketWaSendLog {

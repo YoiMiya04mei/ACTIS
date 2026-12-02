@@ -90,6 +90,7 @@ export default function TicketWhatsAppConfigModal({
   // Builtin runtime & logs
   const [builtinStatus, setBuiltinStatus] =
     useState<WaBuiltinConnectionState | null>(null);
+  const [groupSyncError, setGroupSyncError] = useState<string | null>(null);
   const [logs, setLogs] = useState<TicketWaSendLog[]>([]);
 
   const [feedback, setFeedback] = useState<{
@@ -147,6 +148,11 @@ export default function TicketWhatsAppConfigModal({
       if (json?.success && json.data) {
         if (json.data.config) applyPublicConfig(json.data.config);
         setBuiltinStatus(json.data.builtinStatus || null);
+        setGroupSyncError(
+          json.data.syncError ||
+            json.data.builtinStatus?.lastGroupSyncError ||
+            null
+        );
         setLogs(Array.isArray(json.data.logs) ? json.data.logs : []);
         setIsAdmin(json.data.isAdmin !== false);
       } else {
@@ -168,13 +174,14 @@ export default function TicketWhatsAppConfigModal({
   useEffect(() => {
     if (!isOpen) return;
     setFeedback(null);
+    setGroupSyncError(null);
     setActiveTab("config");
     setShowApiKey(false);
     setShowSecretToken(false);
     loadAll();
   }, [isOpen, loadAll]);
 
-  // Auto-poll status QR / Pairing saat user sedang menghubungkan perangkat WA Built-in ACTIS
+  // Auto-poll status QR / Pairing / Connecting saat WA Built-in ACTIS sedang menghubungkan
   useEffect(() => {
     if (!isOpen || provider !== "actis_builtin") return;
     const st = builtinStatus?.status;
@@ -188,17 +195,27 @@ export default function TicketWhatsAppConfigModal({
         const json = await res.json();
         if (json?.success && json.data?.builtinStatus) {
           setBuiltinStatus(json.data.builtinStatus);
+          setGroupSyncError(
+            json.data.syncError ||
+              json.data.builtinStatus.lastGroupSyncError ||
+              null
+          );
           if (Array.isArray(json.data.config?.savedGroups)) {
             setSavedGroups(json.data.config.savedGroups);
           }
           if (json.data.builtinStatus.status === "connected") {
+            const count = Array.isArray(json.data.config?.savedGroups)
+              ? json.data.config.savedGroups.length
+              : 0;
             setFeedback({
               type: "success",
-              text: `WhatsApp ACTIS berhasil terhubung sebagai ${
-                json.data.builtinStatus.connectedName ||
-                json.data.builtinStatus.connectedPhone ||
-                "Perangkat Tertaut"
-              }! Daftar grup otomatis disinkronkan.`,
+              text: json.data.syncError
+                ? `WhatsApp ACTIS terhubung (${json.data.syncError})`
+                : `WhatsApp ACTIS berhasil terhubung sebagai ${
+                    json.data.builtinStatus.connectedName ||
+                    json.data.builtinStatus.connectedPhone ||
+                    "Perangkat Tertaut"
+                  }! ${count} grup tersinkron.`,
             });
           }
         }
@@ -347,6 +364,7 @@ export default function TicketWhatsAppConfigModal({
 
   const handleFetchGroups = async () => {
     setFeedback(null);
+    setGroupSyncError(null);
     setFetchingGroups(true);
     try {
       const res = await fetch("/api/orders/whatsapp", {
@@ -363,16 +381,22 @@ export default function TicketWhatsAppConfigModal({
         }),
       });
       const json = await res.json();
+      if (json.data?.builtinStatus) {
+        setBuiltinStatus(json.data.builtinStatus);
+      }
       if (!res.ok || !json.success) {
+        const errText = json.error || "Gagal mengambil daftar grup WhatsApp.";
+        setGroupSyncError(errText);
         setFeedback({
           type: "error",
-          text: json.error || "Gagal mengambil daftar grup WhatsApp.",
+          text: errText,
         });
       } else {
         const merged: WaGroupInfo[] = Array.isArray(json.data?.savedGroups)
           ? json.data.savedGroups
           : json.data?.groups || [];
         setSavedGroups(merged);
+        setGroupSyncError(null);
         setFeedback({
           type: "success",
           text:
@@ -381,9 +405,11 @@ export default function TicketWhatsAppConfigModal({
         });
       }
     } catch {
+      const errText = "Gagal mengambil daftar grup WhatsApp dari provider.";
+      setGroupSyncError(errText);
       setFeedback({
         type: "error",
-        text: "Gagal mengambil daftar grup WhatsApp dari provider.",
+        text: errText,
       });
     } finally {
       setFetchingGroups(false);
@@ -1216,6 +1242,45 @@ export default function TicketWhatsAppConfigModal({
                   </button>
                 )}
               </div>
+
+              {provider === "actis_builtin" && (
+                <div className="space-y-1.5">
+                  {builtinStatus?.status !== "connected" && (
+                    <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {builtinStatus?.status === "connecting"
+                          ? "WA Built-in ACTIS sedang menyambungkan sesi — grup baru otomatis disinkronkan begitu terhubung."
+                          : "WA Built-in ACTIS belum terhubung. Sambungkan sesi di bagian 2 atau klik Ambil Daftar Grup WA untuk sinkronisasi langsung."}
+                      </span>
+                    </div>
+                  )}
+
+                  {groupSyncError && (
+                    <div className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800/70 text-[11px] text-rose-700 dark:text-rose-200 flex items-center gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sinkronisasi Grup: {groupSyncError}</span>
+                    </div>
+                  )}
+
+                  {!groupSyncError &&
+                    builtinStatus?.status === "connected" &&
+                    builtinStatus.lastGroupSyncAt && (
+                      <div className="px-3 py-1.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-800/50 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          Sinkron otomatis aktif ({savedGroups.length} grup tersimpan)
+                        </span>
+                        <span className="text-[10px] font-mono opacity-80">
+                          Terakhir:{" "}
+                          {new Date(
+                            builtinStatus.lastGroupSyncAt
+                          ).toLocaleTimeString("id-ID")}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              )}
 
               {/* Ringkasan Grup Terpilih */}
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">

@@ -21,6 +21,7 @@ interface BuiltinWaRuntime {
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   connectPromise: Promise<WaBuiltinConnectionState> | null;
+  syncGroupsPromise: Promise<WaGroupInfo[]> | null;
   eventWaiters: Array<() => void>;
   discoveredGroups: Map<string, WaGroupInfo>;
   hydratingJids: Map<string, number>;
@@ -86,6 +87,99 @@ function writeKnownGroupsToDisk(groups: Map<string, WaGroupInfo>): void {
   }
 }
 
+interface RawBinaryNode {
+  tag?: string;
+  attrs?: Record<string, string | undefined>;
+  content?: unknown;
+}
+
+/**
+ * Mengekstrak daftar JID grup (@g.us) dari nama file sesi auth Baileys (mis. sender-key-<jid>--<lid>.json).
+ */
+export function extractGroupJidsFromFilenames(filenames: string[]): string[] {
+  const jids = new Set<string>();
+  for (const file of filenames) {
+    const matches = String(file || "").match(/[0-9]{8,24}(?:-[0-9]{1,12})?@g\.us/g);
+    if (!matches) continue;
+    for (const match of matches) {
+      jids.add(match);
+    }
+  }
+  return Array.from(jids);
+}
+
+/**
+ * Mengurai node hasil XMPP IQ <participating> secara fault-tolerant per node
+ * untuk <groups><group> dan <communities><community> sekaligus dalam 1 query.
+ */
+export function extractGroupsFromParticipatingResult(
+  resultNode: unknown
+): Array<{ id: string; name: string; participantsCount?: number }> {
+  const collected = new Map<
+    string,
+    { id: string; name: string; participantsCount?: number }
+  >();
+  const root = resultNode as RawBinaryNode | undefined;
+  if (!root || typeof root !== "object") return [];
+
+  const collectFromNodes = (nodes: unknown[]) => {
+    for (const item of nodes) {
+      try {
+        const node = item as RawBinaryNode;
+        if (!node || typeof node !== "object") continue;
+        const tag = String(node.tag || "").toLowerCase();
+        if (tag !== "group" && tag !== "community") continue;
+
+        const rawId = String(node.attrs?.id || "").trim();
+        if (!rawId) continue;
+        const id = rawId.includes("@") ? rawId : `${rawId}@g.us`;
+        if (!id.endsWith("@g.us")) continue;
+
+        const subject = String(node.attrs?.subject || "").trim();
+        const childNodes = Array.isArray(node.content) ? node.content : [];
+        const participantChildrenCount = childNodes.filter(
+          (ch) =>
+            ch &&
+            typeof ch === "object" &&
+            (ch as RawBinaryNode).tag === "participant"
+        ).length;
+        const attrSize = node.attrs?.size ? Number(node.attrs.size) : 0;
+        const participantsCount =
+          Number.isFinite(attrSize) && attrSize > 0
+            ? attrSize
+            : participantChildrenCount > 0
+            ? participantChildrenCount
+            : undefined;
+
+        const prev = collected.get(id);
+        collected.set(id, {
+          id,
+          name: subject || prev?.name || id,
+          participantsCount: participantsCount ?? prev?.participantsCount,
+        });
+      } catch {
+        // Isolasi error per node agar satu grup rusak tidak menggagalkan seluruh daftar grup
+      }
+    }
+  };
+
+  const topChildren = Array.isArray(root.content) ? root.content : [];
+  for (const child of topChildren) {
+    const ch = child as RawBinaryNode;
+    if (!ch || typeof ch !== "object") continue;
+    const tag = String(ch.tag || "").toLowerCase();
+    if (tag === "groups" || tag === "communities") {
+      if (Array.isArray(ch.content)) {
+        collectFromNodes(ch.content);
+      }
+    } else if (tag === "group" || tag === "community") {
+      collectFromNodes([ch]);
+    }
+  }
+
+  return Array.from(collected.values());
+}
+
 function createInitialState(): WaBuiltinConnectionState {
   return {
     status: "disconnected",
@@ -97,6 +191,8 @@ function createInitialState(): WaBuiltinConnectionState {
     hasStoredCreds: hasStoredCredsOnDisk(),
     lastConnectedAt: null,
     lastError: null,
+    lastGroupSyncAt: null,
+    lastGroupSyncError: null,
   };
 }
 
@@ -113,6 +209,7 @@ function getRuntime(): BuiltinWaRuntime {
       reconnectAttempts: 0,
       reconnectTimer: null,
       connectPromise: null,
+      syncGroupsPromise: null,
       eventWaiters: [],
       discoveredGroups: loadKnownGroupsFromDisk(),
       hydratingJids: new Map(),
@@ -338,12 +435,14 @@ function registerGroupDiscoveryListeners(
     }
   });
 
-  // 3. Anggota ditambahkan/keluar dari grup -> pastikan grup baru ikut tercatat & terhidrasi
+  // 3. Anggota ditambahkan/keluar dari grup -> pastikan grup baru ikut tercatat & jumlah anggota terhidrasi
   sock.ev.on("group-participants.update", (ev) => {
     if (rt.sock !== sock || !ev.id) return;
     const existing = rt.discoveredGroups.get(ev.id);
-    if (!existing || existing.name === existing.id) {
-      hydrateGroupMetadata(rt, sock, ev.id, true).catch(() => {});
+    if (ev.id.endsWith("@g.us")) {
+      hydrateGroupMetadata(rt, sock, ev.id, !existing || existing.name === existing.id).catch(
+        () => {}
+      );
     }
   });
 
@@ -508,12 +607,20 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
         hasStoredCreds: true,
         lastConnectedAt: new Date().toISOString(),
         lastError: null,
+        lastGroupSyncAt: rt.state.lastGroupSyncAt ?? null,
+        lastGroupSyncError: null,
       };
       notifyWaiters(rt);
 
-      // Sinkronkan daftar grup terbaru segera setelah socket terhubung
+      // Sinkronkan daftar grup terbaru & simpan ke DB segera setelah socket terhubung
       fetchBuiltinWaGroups()
-        .then(() => schedulePersistGroupsToDb(rt))
+        .then(async (groups) => {
+          if (groups.length === 0) return;
+          const { syncDiscoveredBuiltinGroups } = await import(
+            "@/lib/waGatewayService"
+          );
+          await syncDiscoveredBuiltinGroups(groups);
+        })
         .catch(() => {});
       return;
     }
@@ -556,6 +663,8 @@ async function openBaileysSocket(rt: BuiltinWaRuntime): Promise<void> {
           lastConnectedAt: rt.state.lastConnectedAt,
           lastError:
             "Perangkat WhatsApp keluar (Logged Out). Klik Hubungkan Ulang untuk memindai QR Code baru.",
+          lastGroupSyncAt: null,
+          lastGroupSyncError: null,
         };
         notifyWaiters(rt);
         return;
@@ -764,79 +873,196 @@ export async function disconnectBuiltinWa(
     hasStoredCreds: hasStoredCredsOnDisk(),
     lastConnectedAt: rt.state.lastConnectedAt,
     lastError: null,
+    lastGroupSyncAt: logout ? null : rt.state.lastGroupSyncAt ?? null,
+    lastGroupSyncError: null,
   };
   notifyWaiters(rt);
   return getBuiltinWaStatus();
 }
 
+function listSessionGroupJidsFromDisk(): string[] {
+  try {
+    if (!fs.existsSync(SESSION_DIR)) return [];
+    const files = fs.readdirSync(SESSION_DIR);
+    return extractGroupJidsFromFilenames(files);
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Mengambil seluruh daftar Grup WhatsApp yang diikuti oleh nomor gateway ACTIS,
- * menggabungkan query participating groups, communities, serta live-discovered groups + groupMetadata hydration.
+ * Mengambil seluruh daftar Grup WhatsApp yang diikuti oleh nomor gateway ACTIS secara single-flight
+ * dan fault-tolerant: 1 IQ <participating> untuk grup+komunitas, fallback IQ ringan, plus hidrasi JID dari sesi & event.
  */
 export async function fetchBuiltinWaGroups(): Promise<WaGroupInfo[]> {
   const rt = getRuntime();
 
   if (rt.state.status !== "connected" || !rt.sock) {
     if (hasStoredCredsOnDisk()) {
-      await connectBuiltinWa({ waitMs: 8000 });
+      await connectBuiltinWa({ waitMs: 9000 });
     }
   }
 
   if (rt.state.status !== "connected" || !rt.sock) {
-    throw new Error(
-      "WA Gateway ACTIS belum terhubung. Silakan scan QR Code atau masukkan Pairing Code terlebih dahulu."
-    );
+    const errMsg =
+      rt.state.lastError ||
+      "WA Gateway ACTIS belum terhubung. Silakan scan QR Code atau masukkan Pairing Code terlebih dahulu.";
+    rt.state = { ...rt.state, lastGroupSyncError: errMsg };
+    throw new Error(errMsg);
+  }
+
+  if (rt.syncGroupsPromise) {
+    return rt.syncGroupsPromise;
   }
 
   const sock = rt.sock;
-  const freshIds = new Set<string>();
+  const runSync = async (): Promise<WaGroupInfo[]> => {
+    const freshIds = new Set<string>();
+    const collected = new Map<
+      string,
+      { id: string; name: string; participantsCount?: number }
+    >();
+    let lastQueryError: Error | null = null;
 
-  type ParticipatingMap = Awaited<
-    ReturnType<BaileysSocket["groupFetchAllParticipating"]>
-  >;
+    const addParsed = (
+      items: Array<{ id: string; name: string; participantsCount?: number }>
+    ) => {
+      for (const item of items) {
+        if (!item?.id || !item.id.endsWith("@g.us")) continue;
+        freshIds.add(item.id);
+        const prev = collected.get(item.id);
+        collected.set(item.id, {
+          id: item.id,
+          name:
+            item.name && item.name !== item.id
+              ? item.name
+              : prev?.name || item.id,
+          participantsCount: item.participantsCount ?? prev?.participantsCount,
+        });
+      }
+    };
 
-  const emptyMap: ParticipatingMap = {};
-  const [groupMap, communityMap] = await Promise.all([
-    sock.groupFetchAllParticipating(),
-    typeof sock.communityFetchAllParticipating === "function"
-      ? sock.communityFetchAllParticipating().catch(() => emptyMap)
-      : Promise.resolve(emptyMap),
-  ]);
+    // Strategi 1: 1 XMPP IQ <participating> lengkap (grup + komunitas dalam 1 query, parsing aman per node)
+    try {
+      const fullRes = await sock.query(
+        {
+          tag: "iq",
+          attrs: { to: "@g.us", xmlns: "w:g2", type: "get" },
+          content: [
+            {
+              tag: "participating",
+              attrs: {},
+              content: [
+                { tag: "participants", attrs: {} },
+                { tag: "description", attrs: {} },
+              ],
+            },
+          ],
+        },
+        15_000
+      );
+      addParsed(extractGroupsFromParticipatingResult(fullRes));
+    } catch (err) {
+      lastQueryError =
+        err instanceof Error ? err : new Error("Query participating grup gagal.");
+    }
 
-  for (const grp of [
-    ...Object.values(groupMap || {}),
-    ...Object.values(communityMap || {}),
-  ]) {
-    if (!grp?.id) continue;
-    freshIds.add(grp.id);
-    recordDiscoveredGroup(
-      rt,
-      {
-        id: grp.id,
-        name: grp.subject || grp.id,
-        participantsCount: Array.isArray(grp.participants)
-          ? grp.participants.length
-          : grp.size,
-      },
-      false
-    );
-  }
+    // Strategi 2: Fallback IQ <participating/> ringan (tanpa participants/description) bila Strategi 1 gagal atau kosong
+    if (collected.size === 0) {
+      try {
+        const lightRes = await sock.query(
+          {
+            tag: "iq",
+            attrs: { to: "@g.us", xmlns: "w:g2", type: "get" },
+            content: [{ tag: "participating", attrs: {} }],
+          },
+          12_000
+        );
+        addParsed(extractGroupsFromParticipatingResult(lightRes));
+      } catch (err) {
+        if (!lastQueryError) {
+          lastQueryError =
+            err instanceof Error
+              ? err
+              : new Error("Query participating ringan gagal.");
+        }
+      }
+    }
 
-  // Hidrasi grup yang ditemukan lewat event pesan/chat/notifikasi tapi belum ikut returned dari participating IQ
-  const unhydratedOrMissing = Array.from(rt.discoveredGroups.values())
-    .filter((g) => !freshIds.has(g.id) || g.name === g.id)
-    .slice(0, 12);
+    // Strategi 3: Fallback API bawaan Baileys bila kedua XMPP parser menghasilkan 0 grup
+    if (collected.size === 0) {
+      try {
+        const groupMap = await sock.groupFetchAllParticipating();
+        addParsed(
+          Object.values(groupMap || {})
+            .filter((g) => Boolean(g?.id))
+            .map((g) => ({
+              id: g.id,
+              name: g.subject || g.id,
+              participantsCount: Array.isArray(g.participants)
+                ? g.participants.length
+                : g.size,
+            }))
+        );
+      } catch (err) {
+        if (!lastQueryError) {
+          lastQueryError =
+            err instanceof Error
+              ? err
+              : new Error("Gagal mengambil daftar grup dari WhatsApp.");
+        }
+      }
+    }
 
-  if (unhydratedOrMissing.length > 0) {
-    await Promise.all(
-      unhydratedOrMissing.map((item) =>
-        hydrateGroupMetadata(rt, sock, item.id, true)
-      )
-    );
-  }
+    if (collected.size === 0 && lastQueryError) {
+      const msg =
+        lastQueryError.message ||
+        "Gagal mengambil daftar grup dari server WhatsApp.";
+      rt.state = {
+        ...rt.state,
+        lastGroupSyncError: msg,
+      };
+      notifyWaiters(rt);
+      throw new Error(msg);
+    }
 
-  writeKnownGroupsToDisk(rt.discoveredGroups);
-  return getDiscoveredBuiltinGroups();
+    for (const grp of collected.values()) {
+      recordDiscoveredGroup(rt, grp, false);
+    }
+
+    // Gabungkan JID grup dari file sesi (sender-key-*@g.us) dan event listener yang belum ikut / belum punya nama
+    const diskGroupJids = listSessionGroupJidsFromDisk();
+    for (const jid of diskGroupJids) {
+      if (!rt.discoveredGroups.has(jid)) {
+        recordDiscoveredGroup(rt, { id: jid, name: jid }, false);
+      }
+    }
+
+    const needHydration = Array.from(rt.discoveredGroups.values())
+      .filter((g) => !freshIds.has(g.id) || g.name === g.id)
+      .slice(0, 25);
+
+    for (let i = 0; i < needHydration.length; i += 5) {
+      const chunk = needHydration.slice(i, i + 5);
+      await Promise.all(
+        chunk.map((item) => hydrateGroupMetadata(rt, sock, item.id, true))
+      );
+    }
+
+    writeKnownGroupsToDisk(rt.discoveredGroups);
+    rt.state = {
+      ...rt.state,
+      lastGroupSyncAt: new Date().toISOString(),
+      lastGroupSyncError: null,
+    };
+    notifyWaiters(rt);
+    return getDiscoveredBuiltinGroups();
+  };
+
+  rt.syncGroupsPromise = runSync().finally(() => {
+    rt.syncGroupsPromise = null;
+  });
+  return rt.syncGroupsPromise;
 }
 
 /**

@@ -43,26 +43,65 @@ export async function GET(request: NextRequest) {
       Promise.resolve(getBuiltinWaStatus()),
       getTicketWaSendLogs(),
     ]);
+    let syncError: string | null = builtinStatus.lastGroupSyncError ?? null;
 
-    // Sinkronkan grup baru secara live bila WA Built-in ACTIS sedang terhubung
-    if (config.provider === "actis_builtin" && builtinStatus.status === "connected") {
-      try {
-        const liveGroups = await Promise.race([
-          fetchBuiltinWaGroups(),
-          new Promise<ReturnType<typeof getDiscoveredBuiltinGroups>>((resolve) =>
-            setTimeout(() => resolve(getDiscoveredBuiltinGroups()), 3000)
-          ),
-        ]);
-        if (liveGroups.length > 0) {
-          const synced = await syncDiscoveredBuiltinGroups(liveGroups);
-          config = { ...config, savedGroups: synced.savedGroups };
+    if (config.provider === "actis_builtin") {
+      // Sambungkan sesi tersimpan otomatis jika gateway belum terkoneksi saat modal dibuka
+      if (
+        builtinStatus.hasStoredCreds &&
+        (builtinStatus.status === "disconnected" ||
+          builtinStatus.status === "connecting")
+      ) {
+        try {
+          builtinStatus = await connectBuiltinWa({ waitMs: 5500 });
+        } catch (connErr) {
+          syncError =
+            connErr instanceof Error
+              ? connErr.message
+              : "Gagal menyambungkan sesi WA Built-in ACTIS.";
         }
-      } catch {
-        const fallbackGroups = getDiscoveredBuiltinGroups();
-        if (fallbackGroups.length > 0) {
-          const synced = await syncDiscoveredBuiltinGroups(fallbackGroups);
-          config = { ...config, savedGroups: synced.savedGroups };
+      }
+
+      // Sinkronkan grup baru secara live bila WA Built-in ACTIS sudah terhubung
+      if (builtinStatus.status === "connected") {
+        try {
+          const outcome = await Promise.race([
+            fetchBuiltinWaGroups().then((groups) => ({
+              kind: "ok" as const,
+              groups,
+            })),
+            new Promise<{ kind: "timeout" }>((resolve) =>
+              setTimeout(() => resolve({ kind: "timeout" }), 10_000)
+            ),
+          ]);
+
+          if (outcome.kind === "ok") {
+            syncError = null;
+            if (outcome.groups.length > 0) {
+              const synced = await syncDiscoveredBuiltinGroups(outcome.groups);
+              config = { ...config, savedGroups: synced.savedGroups };
+            }
+          } else {
+            syncError =
+              "Sinkronisasi daftar grup membutuhkan waktu lebih lama (>10 detik). Klik Ambil Daftar Grup WA bila grup terbaru belum muncul.";
+            const cachedGroups = getDiscoveredBuiltinGroups();
+            if (cachedGroups.length > 0) {
+              const synced = await syncDiscoveredBuiltinGroups(cachedGroups);
+              config = { ...config, savedGroups: synced.savedGroups };
+            }
+          }
+        } catch (err) {
+          syncError =
+            err instanceof Error
+              ? err.message
+              : "Gagal menyinkronkan daftar grup WhatsApp secara otomatis.";
+          const fallbackGroups = getDiscoveredBuiltinGroups();
+          if (fallbackGroups.length > 0) {
+            const synced = await syncDiscoveredBuiltinGroups(fallbackGroups);
+            config = { ...config, savedGroups: synced.savedGroups };
+          }
         }
+        builtinStatus = getBuiltinWaStatus();
       }
     }
 
@@ -72,6 +111,7 @@ export async function GET(request: NextRequest) {
         config,
         builtinStatus,
         logs,
+        syncError,
         isAdmin: auth.user.role === "admin",
       },
     });
@@ -300,6 +340,7 @@ export async function POST(request: NextRequest) {
         data: {
           group: resolved,
           savedGroups: synced.savedGroups,
+          builtinStatus: getBuiltinWaStatus(),
         },
       });
     }
@@ -319,7 +360,10 @@ export async function POST(request: NextRequest) {
           {
             success: false,
             error: res.error || "Gagal mengambil daftar grup WhatsApp.",
-            data: { groups: res.savedGroups },
+            data: {
+              groups: res.savedGroups,
+              builtinStatus: getBuiltinWaStatus(),
+            },
           },
           { status: 400 }
         );
@@ -337,6 +381,7 @@ export async function POST(request: NextRequest) {
           groups: res.groups,
           savedGroups: res.savedGroups,
           newlyAddedCount: res.newlyAddedCount,
+          builtinStatus: getBuiltinWaStatus(),
         },
       });
     }

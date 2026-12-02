@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.61",
+      "date": "2026-12-02T15:20:06+07:00",
+      "title": "Perbaikan Fault-Tolerant Auto-Sync Grup WhatsApp & Diagnostik Koneksi",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Ganti query ganda Baileys dengan 1 XMPP IQ <participating> fault-tolerant per node beserta fallback query ringan dan pemindaian JID sesi sender-key"
+        },
+        {
+          "type": "fix",
+          "text": "Perbaiki GET /api/orders/whatsapp agar menyambungkan ulang sesi tersimpan yang terputus/connecting, menunggu hingga 10 detik untuk sinkronisasi grup live, dan mengembalikan syncError eksplisit"
+        },
+        {
+          "type": "improve",
+          "text": "Tampilkan status sinkronisasi grup real-time dan pesan diagnostik koneksi langsung di Bagian 3 modal WA Gateway Antrean Layanan ISP"
+        }
+      ]
+    },
+    {
       "version": "1.2.60",
       "date": "2026-12-02T14:39:45+07:00",
       "title": "Auto-Sync Grup Baru WhatsApp Real-Time & Link Undangan Grup",
