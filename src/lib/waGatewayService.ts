@@ -12,6 +12,7 @@ import {
   type TicketWaSendLog,
   type WaAdditionalTarget,
   type WaGroupInfo,
+  type WaTargetItem,
   type WaTicketEventType,
 } from "@/lib/waGatewayTypes";
 import {
@@ -116,9 +117,9 @@ function sanitizeSavedGroups(input: unknown): WaGroupInfo[] {
   return Array.from(map.values()).slice(0, 150);
 }
 
-function sanitizeAdditionalTargets(input: unknown): WaAdditionalTarget[] {
+function sanitizeTargetItems(input: unknown): WaTargetItem[] {
   if (!Array.isArray(input)) return [];
-  const map = new Map<string, WaAdditionalTarget>();
+  const map = new Map<string, WaTargetItem>();
   for (const item of input) {
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
@@ -127,7 +128,7 @@ function sanitizeAdditionalTargets(input: unknown): WaAdditionalTarget[] {
     const name = String(row.name || id).trim();
     map.set(id, { id, name: name || id });
   }
-  return Array.from(map.values()).slice(0, 15);
+  return Array.from(map.values()).slice(0, 50);
 }
 
 export function mergeSavedGroups(
@@ -190,7 +191,7 @@ export async function getTicketWaRawConfig(): Promise<TicketWaGatewayStoredConfi
         typeof parsed.targetGroupId === "string" ? parsed.targetGroupId : "",
       targetGroupName:
         typeof parsed.targetGroupName === "string" ? parsed.targetGroupName : "",
-      additionalTargets: sanitizeAdditionalTargets(parsed.additionalTargets),
+      additionalTargets: sanitizeTargetItems(parsed.additionalTargets),
       savedGroups: sanitizeSavedGroups(parsed.savedGroups),
       notifyOnCreated: parsed.notifyOnCreated !== false,
       notifyOnStatusChange: parsed.notifyOnStatusChange !== false,
@@ -225,6 +226,7 @@ export function toPublicWaConfig(
     targetGroupId: stored.targetGroupId,
     targetGroupName: stored.targetGroupName,
     additionalTargets: stored.additionalTargets,
+    selectedTargets: collectTargetList(stored),
     savedGroups: stored.savedGroups,
     notifyOnCreated: stored.notifyOnCreated,
     notifyOnStatusChange: stored.notifyOnStatusChange,
@@ -309,6 +311,7 @@ export interface SaveTicketWaInput {
   targetGroupId?: string;
   targetGroupName?: string;
   additionalTargets?: unknown;
+  selectedTargets?: unknown;
   savedGroups?: unknown;
   notifyOnCreated?: boolean;
   notifyOnStatusChange?: boolean;
@@ -346,28 +349,49 @@ export async function saveTicketWaConfig(
     ? input.provider
     : current.provider;
 
-  const targetGroupId =
+  let targetGroupId =
     typeof input.targetGroupId === "string"
       ? input.targetGroupId.trim()
       : current.targetGroupId;
-  const targetGroupName =
+  let targetGroupName =
     typeof input.targetGroupName === "string"
       ? input.targetGroupName.trim()
       : current.targetGroupName;
+  let additionalTargets =
+    input.additionalTargets !== undefined
+      ? sanitizeTargetItems(input.additionalTargets)
+      : current.additionalTargets;
+
+  if (input.selectedTargets !== undefined) {
+    const cleanSelected = sanitizeTargetItems(input.selectedTargets);
+    targetGroupId = cleanSelected[0]?.id || "";
+    targetGroupName = cleanSelected[0]?.name || "";
+    additionalTargets = cleanSelected.slice(1);
+  }
 
   let nextSavedGroups =
     input.savedGroups !== undefined
       ? sanitizeSavedGroups(input.savedGroups)
       : current.savedGroups;
 
-  if (targetGroupId) {
-    nextSavedGroups = mergeSavedGroups(nextSavedGroups, [
-      {
-        id: targetGroupId,
-        name: targetGroupName || targetGroupId,
-        source: nextProvider,
-      },
-    ]);
+  const targetsToMerge: WaGroupInfo[] = [
+    ...(targetGroupId
+      ? [
+          {
+            id: targetGroupId,
+            name: targetGroupName || targetGroupId,
+            source: nextProvider,
+          },
+        ]
+      : []),
+    ...additionalTargets.map((item) => ({
+      id: item.id,
+      name: item.name || item.id,
+      source: nextProvider,
+    })),
+  ];
+  if (targetsToMerge.length > 0) {
+    nextSavedGroups = mergeSavedGroups(nextSavedGroups, targetsToMerge);
   }
 
   const nextConfig: TicketWaGatewayStoredConfig = {
@@ -396,10 +420,7 @@ export async function saveTicketWaConfig(
         : current.templateLang,
     targetGroupId,
     targetGroupName: targetGroupName || targetGroupId,
-    additionalTargets:
-      input.additionalTargets !== undefined
-        ? sanitizeAdditionalTargets(input.additionalTargets)
-        : current.additionalTargets,
+    additionalTargets,
     savedGroups: nextSavedGroups,
     notifyOnCreated:
       input.notifyOnCreated !== undefined
@@ -495,7 +516,7 @@ export async function fetchAndPersistProviderGroups(override?: {
 }
 
 /**
- * Mengirim pesan tes koneksi WA Gateway ke grup / nomor target yang dipilih.
+ * Mengirim pesan tes koneksi WA Gateway ke satu atau lebih grup / nomor target yang dipilih.
  */
 export async function sendTicketWaTestNotification(params: {
   override?: {
@@ -508,30 +529,44 @@ export async function sendTicketWaTestNotification(params: {
     templateName?: unknown;
     templateLang?: unknown;
   };
+  targets?: unknown;
   targetId?: string;
   targetName?: string;
   actorName?: string;
-}): Promise<{ success: boolean; error?: string; target?: string }> {
+}): Promise<{
+  success: boolean;
+  sentCount: number;
+  failedCount: number;
+  error?: string;
+  target?: string;
+}> {
   const stored = await getTicketWaRawConfig();
   const creds = buildDispatchCredentials(stored, params.override);
-  const target = (params.targetId || stored.targetGroupId || "").trim();
-  const targetName = (params.targetName || stored.targetGroupName || target).trim();
+  const targets = collectTargetList(
+    stored,
+    sanitizeTargetItems(params.targets),
+    params.targetId,
+    params.targetName
+  );
 
-  if (!target) {
+  if (targets.length === 0) {
     return {
       success: false,
-      error: "Pilih Grup WhatsApp atau masukkan nomor/ID target tujuan terlebih dahulu.",
+      sentCount: 0,
+      failedCount: 0,
+      error: "Pilih minimal 1 Grup WhatsApp atau nomor tujuan terlebih dahulu.",
     };
   }
 
   const meta = getWaProviderMeta(creds.provider);
+  const targetLabel = targets.map((t) => t.name || t.id).join(", ");
   const message = [
     `*[TEST NOTIFIKASI] ACTIS WA GATEWAY ANTREAN ISP*`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `WhatsApp Gateway *ACTIS* berhasil terhubung!`,
     ``,
     `• *Provider:* ${meta.shortLabel}`,
-    `• *Grup/Tujuan:* ${targetName || target}`,
+    `• *Grup Tujuan (${targets.length}):* ${targetLabel}`,
     `• *Event Aktif:*`,
     `  ${stored.notifyOnCreated ? "✅" : "⬜"} Tiket Baru Masuk Antrean`,
     `  ${stored.notifyOnStatusChange ? "✅" : "⬜"} Perubahan Status / Pembatalan`,
@@ -542,22 +577,36 @@ export async function sendTicketWaTestNotification(params: {
     `_ACTIS NOC Provisioning Notification_`,
   ].join("\n");
 
-  const result = await sendViaWaProvider(creds, target, message);
+  let sentCount = 0;
+  let failedCount = 0;
+  let lastError: string | undefined;
 
-  await appendTicketWaSendLog({
-    provider: creds.provider,
-    eventType: "TEST",
-    targetId: target,
-    targetName: targetName || target,
-    success: result.success,
-    error: result.error,
-    actor: params.actorName,
-  });
+  for (const target of targets) {
+    const result = await sendViaWaProvider(creds, target.id, message);
+    if (result.success) {
+      sentCount += 1;
+    } else {
+      failedCount += 1;
+      lastError = result.error;
+    }
+
+    await appendTicketWaSendLog({
+      provider: creds.provider,
+      eventType: "TEST",
+      targetId: target.id,
+      targetName: target.name || target.id,
+      success: result.success,
+      error: result.error,
+      actor: params.actorName,
+    });
+  }
 
   return {
-    success: result.success,
-    error: result.error,
-    target: result.target,
+    success: sentCount > 0,
+    sentCount,
+    failedCount,
+    error: sentCount === 0 ? lastError : undefined,
+    target: targetLabel,
   };
 }
 
@@ -716,9 +765,14 @@ export function buildTicketWaMessage(params: {
 
 function collectTargetList(
   stored: TicketWaGatewayStoredConfig,
+  overrideTargets?: WaTargetItem[],
   overrideTargetId?: string,
   overrideTargetName?: string
-): Array<{ id: string; name: string }> {
+): WaTargetItem[] {
+  if (overrideTargets && overrideTargets.length > 0) {
+    return overrideTargets;
+  }
+
   if (overrideTargetId?.trim()) {
     return [
       {
@@ -728,7 +782,7 @@ function collectTargetList(
     ];
   }
 
-  const map = new Map<string, { id: string; name: string }>();
+  const map = new Map<string, WaTargetItem>();
   if (stored.targetGroupId.trim()) {
     map.set(stored.targetGroupId.trim(), {
       id: stored.targetGroupId.trim(),
@@ -843,6 +897,7 @@ export async function notifyOrderWhatsApp(params: {
  */
 export async function sendManualOrdersWhatsApp(params: {
   orderIds: string[];
+  targets?: unknown;
   targetGroupId?: string;
   targetGroupName?: string;
   customNote?: string;
@@ -871,6 +926,7 @@ export async function sendManualOrdersWhatsApp(params: {
   const stored = await getTicketWaRawConfig();
   const targets = collectTargetList(
     stored,
+    sanitizeTargetItems(params.targets),
     params.targetGroupId,
     params.targetGroupName
   );

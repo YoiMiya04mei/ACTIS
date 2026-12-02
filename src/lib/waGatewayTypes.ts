@@ -26,10 +26,12 @@ export interface WaGroupInfo {
   addedAt?: string;
 }
 
-export interface WaAdditionalTarget {
+export interface WaTargetItem {
   id: string;
   name: string;
 }
+
+export type WaAdditionalTarget = WaTargetItem;
 
 export interface TicketWaGatewayStoredConfig {
   enabled: boolean;
@@ -67,6 +69,7 @@ export interface TicketWaGatewayPublicConfig {
   targetGroupId: string;
   targetGroupName: string;
   additionalTargets: WaAdditionalTarget[];
+  selectedTargets: WaTargetItem[];
   savedGroups: WaGroupInfo[];
   notifyOnCreated: boolean;
   notifyOnStatusChange: boolean;

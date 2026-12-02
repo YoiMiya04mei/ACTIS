@@ -27,10 +27,10 @@ import {
   type OnPremiseEngine,
   type TicketWaGatewayPublicConfig,
   type TicketWaSendLog,
-  type WaAdditionalTarget,
   type WaBuiltinConnectionState,
   type WaGatewayProvider,
   type WaGroupInfo,
+  type WaTargetItem,
 } from "@/lib/waGatewayTypes";
 
 interface TicketWhatsAppConfigModalProps {
@@ -73,12 +73,8 @@ export default function TicketWhatsAppConfigModal({
   const [templateName, setTemplateName] = useState("");
   const [templateLang, setTemplateLang] = useState("id");
 
-  // Group & Targets
-  const [targetGroupId, setTargetGroupId] = useState("");
-  const [targetGroupName, setTargetGroupName] = useState("");
-  const [additionalTargets, setAdditionalTargets] = useState<
-    WaAdditionalTarget[]
-  >([]);
+  // Selected Blast Targets & Saved Groups
+  const [selectedTargets, setSelectedTargets] = useState<WaTargetItem[]>([]);
   const [savedGroups, setSavedGroups] = useState<WaGroupInfo[]>([]);
   const [groupSearch, setGroupSearch] = useState("");
   const [manualGroupId, setManualGroupId] = useState("");
@@ -113,11 +109,28 @@ export default function TicketWhatsAppConfigModal({
     setHasSecretToken(Boolean(cfg.hasSecretToken));
     setTemplateName(cfg.templateName || "");
     setTemplateLang(cfg.templateLang || "id");
-    setTargetGroupId(cfg.targetGroupId || "");
-    setTargetGroupName(cfg.targetGroupName || "");
-    setAdditionalTargets(
-      Array.isArray(cfg.additionalTargets) ? cfg.additionalTargets : []
-    );
+    if (Array.isArray(cfg.selectedTargets) && cfg.selectedTargets.length > 0) {
+      setSelectedTargets(cfg.selectedTargets);
+    } else {
+      const legacy: WaTargetItem[] = [];
+      if (cfg.targetGroupId?.trim()) {
+        legacy.push({
+          id: cfg.targetGroupId.trim(),
+          name: cfg.targetGroupName?.trim() || cfg.targetGroupId.trim(),
+        });
+      }
+      if (Array.isArray(cfg.additionalTargets)) {
+        for (const extra of cfg.additionalTargets) {
+          if (extra.id?.trim() && !legacy.some((t) => t.id === extra.id.trim())) {
+            legacy.push({
+              id: extra.id.trim(),
+              name: extra.name?.trim() || extra.id.trim(),
+            });
+          }
+        }
+      }
+      setSelectedTargets(legacy);
+    }
     setSavedGroups(Array.isArray(cfg.savedGroups) ? cfg.savedGroups : []);
     setNotifyOnCreated(cfg.notifyOnCreated !== false);
     setNotifyOnStatusChange(cfg.notifyOnStatusChange !== false);
@@ -357,13 +370,11 @@ export default function TicketWhatsAppConfigModal({
           ? json.data.savedGroups
           : json.data?.groups || [];
         setSavedGroups(merged);
-        if (!targetGroupId && merged.length > 0) {
-          setTargetGroupId(merged[0].id);
-          setTargetGroupName(merged[0].name);
-        }
         setFeedback({
           type: "success",
-          text: json.message || `Berhasil memuat ${merged.length} grup WhatsApp.`,
+          text:
+            json.message ||
+            `Berhasil memuat ${merged.length} grup WhatsApp. Klik grup yang ingin Anda pilih sebagai tujuan blast.`,
         });
       }
     } catch {
@@ -374,6 +385,24 @@ export default function TicketWhatsAppConfigModal({
     } finally {
       setFetchingGroups(false);
     }
+  };
+
+  const handleToggleTarget = (group: { id: string; name: string }) => {
+    setSelectedTargets((prev) => {
+      const exists = prev.some((t) => t.id === group.id);
+      if (exists) return prev.filter((t) => t.id !== group.id);
+      return [...prev, { id: group.id, name: group.name || group.id }];
+    });
+  };
+
+  const handleSelectAllFilteredGroups = () => {
+    setSelectedTargets((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t]));
+      for (const grp of filteredGroups) {
+        map.set(grp.id, { id: grp.id, name: grp.name || grp.id });
+      }
+      return Array.from(map.values());
+    });
   };
 
   const handleAddManualTarget = () => {
@@ -390,27 +419,16 @@ export default function TicketWhatsAppConfigModal({
       const filtered = prev.filter((g) => g.id !== id);
       return [nextItem, ...filtered];
     });
-    setTargetGroupId(id);
-    setTargetGroupName(name);
+    setSelectedTargets((prev) =>
+      prev.some((t) => t.id === id) ? prev : [...prev, { id, name }]
+    );
     setManualGroupId("");
     setManualGroupName("");
   };
 
   const handleRemoveSavedGroup = (groupId: string) => {
     setSavedGroups((prev) => prev.filter((g) => g.id !== groupId));
-    setAdditionalTargets((prev) => prev.filter((t) => t.id !== groupId));
-    if (targetGroupId === groupId) {
-      setTargetGroupId("");
-      setTargetGroupName("");
-    }
-  };
-
-  const handleToggleAdditionalTarget = (group: WaGroupInfo) => {
-    setAdditionalTargets((prev) => {
-      const exists = prev.some((t) => t.id === group.id);
-      if (exists) return prev.filter((t) => t.id !== group.id);
-      return [...prev, { id: group.id, name: group.name }];
-    });
+    setSelectedTargets((prev) => prev.filter((t) => t.id !== groupId));
   };
 
   const handleTest = async () => {
@@ -434,8 +452,7 @@ export default function TicketWhatsAppConfigModal({
                 templateLang,
               }
             : {}),
-          targetGroupId,
-          targetGroupName,
+          targets: selectedTargets,
         }),
       });
       const json = await res.json();
@@ -480,9 +497,7 @@ export default function TicketWhatsAppConfigModal({
           secretToken,
           templateName,
           templateLang,
-          targetGroupId,
-          targetGroupName,
-          additionalTargets,
+          selectedTargets,
           savedGroups,
           notifyOnCreated,
           notifyOnStatusChange,
@@ -1119,16 +1134,16 @@ export default function TicketWhatsAppConfigModal({
               </div>
             )}
 
-            {/* 3. Pilih Grup WhatsApp Tujuan */}
+            {/* 3. Pilih Grup WhatsApp Tujuan (Multi-Select Blast) */}
             <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/30 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <Users className="w-4 h-4 text-emerald-600" />
-                    3. Pilih Grup WhatsApp Tujuan
+                    3. Pilih Grup WhatsApp Tujuan ({selectedTargets.length} Dipilih)
                   </h4>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Pilih grup utama dan grup tambahan (opsional) tempat pesan tiket dikirim.
+                    Klik satu atau lebih grup di bawah ini untuk menerima blast pesan tiket Antrean Layanan ISP.
                   </p>
                 </div>
 
@@ -1149,127 +1164,129 @@ export default function TicketWhatsAppConfigModal({
                 )}
               </div>
 
-              {/* Target aktif */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    ID Grup Utama (@g.us) / Nomor Tujuan
-                  </label>
-                  <input
-                    type="text"
-                    value={targetGroupId}
-                    disabled={!isAdmin}
-                    onChange={(e) => setTargetGroupId(e.target.value)}
-                    placeholder="120363xxxxxxxx@g.us atau 62812xxxx"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono"
-                  />
+              {/* Ringkasan Grup Terpilih */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Target Blast Terpilih ({selectedTargets.length} grup/tujuan):
+                  </span>
+                  {selectedTargets.length > 0 && isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTargets([])}
+                      className="text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      Kosongkan Pilihan
+                    </button>
+                  )}
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Nama Grup / Label Tujuan
-                  </label>
-                  <input
-                    type="text"
-                    value={targetGroupName}
-                    disabled={!isAdmin}
-                    onChange={(e) => setTargetGroupName(e.target.value)}
-                    placeholder="Contoh: Grup NOC Provisioning JDP"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                  />
-                </div>
+
+                {selectedTargets.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 italic">
+                    Belum ada grup dipilih. Klik grup pada daftar di bawah untuk mulai memilih.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedTargets.map((target) => (
+                      <span
+                        key={target.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-[11px] font-semibold"
+                      >
+                        <span className="truncate max-w-[200px]">
+                          {target.name || target.id}
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTarget(target)}
+                            className="text-emerald-700 dark:text-emerald-300 hover:text-rose-600"
+                            title="Hapus dari daftar tujuan blast"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Search & Group List */}
+              {/* Search & Multi-Select Group List */}
               {savedGroups.length > 0 && (
                 <div className="space-y-2 pt-1">
-                  <input
-                    type="text"
-                    value={groupSearch}
-                    onChange={(e) => setGroupSearch(e.target.value)}
-                    placeholder={`Cari dari ${savedGroups.length} grup tersimpan...`}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={groupSearch}
+                      onChange={(e) => setGroupSearch(e.target.value)}
+                      placeholder={`Cari dari ${savedGroups.length} grup tersimpan...`}
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                    />
+                    {isAdmin && filteredGroups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleSelectAllFilteredGroups}
+                        className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-100 shrink-0"
+                      >
+                        Pilih Semua ({filteredGroups.length})
+                      </button>
+                    )}
+                  </div>
 
-                  <div className="max-h-48 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+                  <div className="max-h-52 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
                     {filteredGroups.map((grp) => {
-                      const isPrimary = targetGroupId === grp.id;
-                      const isExtra = additionalTargets.some(
+                      const isChecked = selectedTargets.some(
                         (t) => t.id === grp.id
                       );
                       return (
                         <div
                           key={grp.id}
-                          className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition ${
-                            isPrimary
-                              ? "bg-emerald-50/80 dark:bg-emerald-950/40"
+                          className={`px-3 py-2.5 flex items-center justify-between gap-2 text-xs transition ${
+                            isChecked
+                              ? "bg-emerald-50/85 dark:bg-emerald-950/45"
                               : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                           }`}
                         >
                           <button
                             type="button"
                             disabled={!isAdmin}
-                            onClick={() => {
-                              setTargetGroupId(grp.id);
-                              setTargetGroupName(grp.name);
-                            }}
-                            className="flex-1 text-left min-w-0 cursor-pointer"
+                            onClick={() => handleToggleTarget(grp)}
+                            className="flex-1 text-left min-w-0 cursor-pointer flex items-center gap-2.5"
                           >
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                                  isPrimary
-                                    ? "border-emerald-600 bg-emerald-600"
-                                    : "border-slate-300 dark:border-slate-600"
-                                }`}
-                              >
-                                {isPrimary && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                                )}
-                              </span>
-                              <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                                {grp.name}
-                              </span>
-                              {typeof grp.participantsCount === "number" && (
-                                <span className="text-[10px] text-slate-400 shrink-0">
-                                  ({grp.participantsCount} anggota)
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              readOnly
+                              tabIndex={-1}
+                              className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 pointer-events-none shrink-0 accent-emerald-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                  {grp.name}
                                 </span>
-                              )}
+                                {typeof grp.participantsCount === "number" && (
+                                  <span className="text-[10px] text-slate-400 shrink-0">
+                                    ({grp.participantsCount} anggota)
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-mono text-[10px] text-slate-400 truncate">
+                                {grp.id}
+                              </p>
                             </div>
-                            <p className="font-mono text-[10px] text-slate-400 pl-5 truncate">
-                              {grp.id}
-                            </p>
                           </button>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            {!isPrimary && isAdmin && (
-                              <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={isExtra}
-                                  onChange={() =>
-                                    handleToggleAdditionalTarget(grp)
-                                  }
-                                  className="rounded border-slate-300 text-emerald-600"
-                                />
-                                <span>+ Ekstra</span>
-                              </label>
-                            )}
-                            {isPrimary && (
-                              <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold">
-                                Utama
-                              </span>
-                            )}
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveSavedGroup(grp.id)}
-                                className="p-1 text-slate-400 hover:text-rose-500"
-                                title="Hapus dari daftar grup tersimpan"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSavedGroup(grp.id)}
+                              className="p-1 text-slate-400 hover:text-rose-500 shrink-0"
+                              title="Hapus dari daftar grup tersimpan"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -1301,7 +1318,7 @@ export default function TicketWhatsAppConfigModal({
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-slate-700 disabled:opacity-50"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    Pilih Grup Ini
+                    Tambah &amp; Pilih
                   </button>
                 </div>
               )}
@@ -1404,7 +1421,7 @@ export default function TicketWhatsAppConfigModal({
               <button
                 type="button"
                 onClick={handleTest}
-                disabled={testing || saving || !targetGroupId.trim()}
+                disabled={testing || saving || selectedTargets.length === 0}
                 className="inline-flex items-center px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-bold transition disabled:opacity-50"
               >
                 {testing ? (
@@ -1412,7 +1429,7 @@ export default function TicketWhatsAppConfigModal({
                 ) : (
                   <Send className="w-3.5 h-3.5 mr-1.5" />
                 )}
-                Kirim Pesan Tes ke Grup
+                Kirim Pesan Tes ({selectedTargets.length} Grup)
               </button>
 
               <div className="flex items-center gap-2">

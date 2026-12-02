@@ -81,6 +81,7 @@ export async function POST(request: NextRequest) {
 
       const result = await sendManualOrdersWhatsApp({
         orderIds,
+        targets: body.targets,
         targetGroupId:
           typeof body.targetGroupId === "string" ? body.targetGroupId : undefined,
         targetGroupName:
@@ -151,6 +152,7 @@ export async function POST(request: NextRequest) {
               templateLang: body.templateLang,
             }
           : undefined,
+        targets: body.targets,
         targetId:
           typeof body.targetGroupId === "string" ? body.targetGroupId : undefined,
         targetName:
@@ -178,14 +180,16 @@ export async function POST(request: NextRequest) {
         ip_address: getClientIp(request),
         tipe: "SETTING_UPDATE",
         aktifitas: "Menguji pengiriman WA Gateway Antrean Layanan ISP",
-        detail: `Tujuan: ${result.target || "-"}`,
+        detail: `Tujuan (${result.sentCount} terkirim): ${result.target || "-"}`,
         user_agent: parseUserAgent(request.headers.get("user-agent")),
       }).catch(() => {});
 
       const logs = await getTicketWaSendLogs();
       return NextResponse.json({
         success: true,
-        message: `Pesan tes berhasil dikirim ke ${result.target}!`,
+        message: `Pesan tes berhasil dikirim ke ${result.sentCount} grup (${result.target})${
+          result.failedCount > 0 ? ` (${result.failedCount} gagal)` : ""
+        }!`,
         data: { logs },
       });
     }
@@ -306,6 +310,7 @@ export async function POST(request: NextRequest) {
           ? body.targetGroupName
           : undefined,
       additionalTargets: body.additionalTargets,
+      selectedTargets: body.selectedTargets,
       savedGroups: body.savedGroups,
       notifyOnCreated:
         body.notifyOnCreated !== undefined

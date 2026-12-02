@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   Loader2,
   MessageCircle,
+  Plus,
   Send,
   Settings2,
   Users,
@@ -15,6 +16,7 @@ import {
   getWaProviderMeta,
   type TicketWaGatewayPublicConfig,
   type WaGroupInfo,
+  type WaTargetItem,
 } from "@/lib/waGatewayTypes";
 
 export interface QueueOrderWaSummary {
@@ -44,8 +46,10 @@ export default function SendQueueWhatsAppModal({
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [config, setConfig] = useState<TicketWaGatewayPublicConfig | null>(null);
-  const [selectedGroupId, setSelectedGroupId] = useState("");
-  const [selectedGroupName, setSelectedGroupName] = useState("");
+  const [selectedTargets, setSelectedTargets] = useState<WaTargetItem[]>([]);
+  const [extraGroups, setExtraGroups] = useState<WaGroupInfo[]>([]);
+  const [groupSearch, setGroupSearch] = useState("");
+  const [manualTarget, setManualTarget] = useState("");
   const [customNote, setCustomNote] = useState("");
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -57,6 +61,9 @@ export default function SendQueueWhatsAppModal({
     let cancelled = false;
     setFeedback(null);
     setCustomNote("");
+    setGroupSearch("");
+    setManualTarget("");
+    setExtraGroups([]);
     setLoading(true);
 
     fetch("/api/orders/whatsapp", { cache: "no-store" })
@@ -67,17 +74,25 @@ export default function SendQueueWhatsAppModal({
           json?.data?.config || null;
         setConfig(cfg);
         if (cfg) {
-          setSelectedGroupId(cfg.targetGroupId || cfg.savedGroups[0]?.id || "");
-          setSelectedGroupName(
-            cfg.targetGroupName || cfg.savedGroups[0]?.name || ""
-          );
+          if (Array.isArray(cfg.selectedTargets) && cfg.selectedTargets.length > 0) {
+            setSelectedTargets(cfg.selectedTargets);
+          } else if (cfg.targetGroupId) {
+            setSelectedTargets([
+              {
+                id: cfg.targetGroupId,
+                name: cfg.targetGroupName || cfg.targetGroupId,
+              },
+            ]);
+          } else {
+            setSelectedTargets([]);
+          }
         }
       })
       .catch(() => {
         if (!cancelled) {
           setFeedback({
             type: "error",
-            text: "Gagal memuat konfigurasi grup WhatsApp.",
+            text: "Gagal memuat daftar grup WhatsApp.",
           });
         }
       })
@@ -90,23 +105,68 @@ export default function SendQueueWhatsAppModal({
     };
   }, [isOpen]);
 
+  const allGroups: WaGroupInfo[] = useMemo(() => {
+    const map = new Map<string, WaGroupInfo>();
+    for (const grp of config?.savedGroups || []) {
+      map.set(grp.id, grp);
+    }
+    for (const grp of extraGroups) {
+      map.set(grp.id, grp);
+    }
+    for (const sel of selectedTargets) {
+      if (!map.has(sel.id)) {
+        map.set(sel.id, {
+          id: sel.id,
+          name: sel.name || sel.id,
+          source: "manual",
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [config?.savedGroups, extraGroups, selectedTargets]);
+
+  const filteredGroups = useMemo(() => {
+    const q = groupSearch.trim().toLowerCase();
+    if (!q) return allGroups;
+    return allGroups.filter(
+      (g) => g.name.toLowerCase().includes(q) || g.id.toLowerCase().includes(q)
+    );
+  }, [allGroups, groupSearch]);
+
   if (!isOpen || orders.length === 0) return null;
 
-  const groups: WaGroupInfo[] = config?.savedGroups || [];
   const providerMeta = config ? getWaProviderMeta(config.provider) : null;
 
-  const handleSelectGroup = (grpId: string) => {
-    setSelectedGroupId(grpId);
-    const match = groups.find((g) => g.id === grpId);
-    setSelectedGroupName(match?.name || grpId);
+  const handleToggleTarget = (group: { id: string; name: string }) => {
+    setSelectedTargets((prev) => {
+      const exists = prev.some((t) => t.id === group.id);
+      if (exists) return prev.filter((t) => t.id !== group.id);
+      return [...prev, { id: group.id, name: group.name || group.id }];
+    });
+  };
+
+  const handleAddManualTarget = () => {
+    const clean = manualTarget.trim();
+    if (!clean) return;
+    setExtraGroups((prev) =>
+      prev.some((g) => g.id === clean)
+        ? prev
+        : [{ id: clean, name: clean, source: "manual" }, ...prev]
+    );
+    setSelectedTargets((prev) =>
+      prev.some((t) => t.id === clean)
+        ? prev
+        : [...prev, { id: clean, name: clean }]
+    );
+    setManualTarget("");
   };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGroupId.trim()) {
+    if (selectedTargets.length === 0) {
       setFeedback({
         type: "error",
-        text: "Pilih atau isi Grup WhatsApp tujuan terlebih dahulu.",
+        text: "Pilih minimal 1 Grup WhatsApp atau nomor tujuan blast.",
       });
       return;
     }
@@ -120,8 +180,7 @@ export default function SendQueueWhatsAppModal({
         body: JSON.stringify({
           action: "send_ticket",
           orderIds: orders.map((o) => o.id),
-          targetGroupId: selectedGroupId.trim(),
-          targetGroupName: selectedGroupName.trim() || selectedGroupId.trim(),
+          targets: selectedTargets,
           customNote: customNote.trim() || undefined,
         }),
       });
@@ -134,7 +193,7 @@ export default function SendQueueWhatsAppModal({
       } else {
         const msg =
           json.message ||
-          `${orders.length} tiket berhasil dikirim ke Grup WhatsApp.`;
+          `${orders.length} tiket berhasil di-blast ke ${selectedTargets.length} Grup WhatsApp.`;
         setFeedback({ type: "success", text: msg });
         onSent?.(msg);
         setTimeout(() => {
@@ -153,19 +212,19 @@ export default function SendQueueWhatsAppModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-emerald-50/70 dark:bg-emerald-950/30 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center">
               <MessageCircle className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Kirim Info Tiket ke Grup WhatsApp
+                Blast Info Tiket ke Grup WhatsApp
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {providerMeta
-                  ? `Gateway: ${providerMeta.shortLabel}`
+                  ? `Gateway: ${providerMeta.shortLabel} • Pilih 1 atau lebih grup`
                   : "Memuat gateway..."}
               </p>
             </div>
@@ -180,7 +239,7 @@ export default function SendQueueWhatsAppModal({
           </button>
         </div>
 
-        <form onSubmit={handleSend} className="p-5 space-y-4">
+        <form onSubmit={handleSend} className="p-5 space-y-4 overflow-y-auto flex-1">
           {loading ? (
             <div className="py-10 flex flex-col items-center text-slate-500 text-xs">
               <Loader2 className="w-6 h-6 animate-spin text-emerald-600 mb-2" />
@@ -193,7 +252,7 @@ export default function SendQueueWhatsAppModal({
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   Tiket Antrean yang Akan Dikirim ({orders.length}):
                 </p>
-                <div className="max-h-32 overflow-y-auto space-y-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5">
+                <div className="max-h-28 overflow-y-auto space-y-1.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5">
                   {orders.map((order) => (
                     <div
                       key={order.id}
@@ -216,12 +275,12 @@ export default function SendQueueWhatsAppModal({
                 </div>
               </div>
 
-              {/* Pilih Grup Tujuan */}
+              {/* Pilih 1 atau lebih Grup Tujuan Blast */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-emerald-600" />
-                    Pilih Grup WhatsApp Tujuan
+                    Pilih Grup Tujuan Blast ({selectedTargets.length} Dipilih)
                   </label>
                   <button
                     type="button"
@@ -236,36 +295,71 @@ export default function SendQueueWhatsAppModal({
                   </button>
                 </div>
 
-                {groups.length > 0 && (
-                  <select
-                    value={
-                      groups.some((g) => g.id === selectedGroupId)
-                        ? selectedGroupId
-                        : ""
-                    }
-                    onChange={(e) => handleSelectGroup(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
-                  >
-                    <option value="">-- Pilih dari Daftar Grup --</option>
-                    {groups.map((grp) => (
-                      <option key={grp.id} value={grp.id}>
-                        {grp.name} ({grp.id})
-                      </option>
-                    ))}
-                  </select>
+                {allGroups.length > 0 && (
+                  <>
+                    <input
+                      type="text"
+                      value={groupSearch}
+                      onChange={(e) => setGroupSearch(e.target.value)}
+                      placeholder="Cari nama atau ID grup..."
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                    <div className="max-h-40 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredGroups.map((grp) => {
+                        const isChecked = selectedTargets.some(
+                          (t) => t.id === grp.id
+                        );
+                        return (
+                          <button
+                            key={grp.id}
+                            type="button"
+                            onClick={() => handleToggleTarget(grp)}
+                            className={`w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs transition cursor-pointer ${
+                              isChecked
+                                ? "bg-emerald-50/85 dark:bg-emerald-950/45"
+                                : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              readOnly
+                              tabIndex={-1}
+                              className="w-4 h-4 rounded border-slate-300 text-emerald-600 pointer-events-none shrink-0 accent-emerald-600"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {grp.name}
+                              </p>
+                              <p className="font-mono text-[10px] text-slate-400 truncate">
+                                {grp.id}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
 
-                <input
-                  type="text"
-                  value={selectedGroupId}
-                  onChange={(e) => {
-                    setSelectedGroupId(e.target.value);
-                    const match = groups.find((g) => g.id === e.target.value);
-                    if (match) setSelectedGroupName(match.name);
-                  }}
-                  placeholder="ID Grup WhatsApp (120363xxxx@g.us) atau nomor WA"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={manualTarget}
+                    onChange={(e) => setManualTarget(e.target.value)}
+                    placeholder="Tambah manual ID Grup (...@g.us) / No. WA"
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddManualTarget}
+                    disabled={!manualTarget.trim()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs font-semibold hover:bg-slate-700 disabled:opacity-50 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah
+                  </button>
+                </div>
               </div>
 
               {/* Catatan opsional */}
@@ -309,7 +403,7 @@ export default function SendQueueWhatsAppModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={sending || !selectedGroupId.trim()}
+                  disabled={sending || selectedTargets.length === 0}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
                 >
                   {sending ? (
@@ -317,7 +411,7 @@ export default function SendQueueWhatsAppModal({
                   ) : (
                     <Send className="w-3.5 h-3.5" />
                   )}
-                  Kirim ke Grup WA
+                  Blast ke {selectedTargets.length} Grup WA
                 </button>
               </div>
             </>

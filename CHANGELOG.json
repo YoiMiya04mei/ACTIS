@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.59",
+      "date": "2026-12-02T11:30:29+07:00",
+      "title": "Multi-Select Grup Blast WA Gateway tanpa Utama/Ekstra",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Hapus pembagian grup Utama dan + Ekstra pada modal WA Gateway Antrean ISP, ganti dengan checklist multi-grup seragam agar pengguna dapat klik memilih lebih dari satu grup tujuan blast"
+        },
+        {
+          "type": "improve",
+          "text": "Dukung kirim pesan tes dan blast manual antrean (/queue) ke seluruh grup terpilih sekaligus"
+        }
+      ]
+    },
+    {
       "version": "1.2.58",
       "date": "2026-12-02T09:54:27+07:00",
       "title": "WA Gateway Antrean Layanan ISP (ACTIS Built-in & Pihak Ke-3 + Pilih Grup)",
