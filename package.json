@@ -1,6 +1,6 @@
 {
   "name": "actis",
-  "version": "1.2.57",
+  "version": "1.2.58",
   "private": true,
   "scripts": {
     "predev": "node scripts/sync-pdfjs-assets.js && node scripts/sync-build-info.js",
@@ -26,6 +26,7 @@
   "dependencies": {
     "@prisma/client": "^6.4.1",
     "@types/three": "^0.187.0",
+    "@whiskeysockets/baileys": "^7.0.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "diff": "^9.0.0",
@@ -38,6 +39,8 @@
     "next": "^15.2.1",
     "nodemailer": "^10.6.1",
     "pdfjs-dist": "^6.5.438",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sanitize-html": "^2.18.2",
@@ -50,6 +53,7 @@
     "@types/mailparser": "^3.9.0",
     "@types/node": "^22.13.9",
     "@types/nodemailer": "^8.0.2",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@types/sanitize-html": "^2.16.2",

@@ -3,7 +3,17 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: process.env.BUILD_STANDALONE === "true" ? "standalone" : undefined,
   reactStrictMode: true,
-  serverExternalPackages: ["ssh2", "nodemailer", "imapflow", "mailparser", "sanitize-html"],
+  serverExternalPackages: [
+    "ssh2",
+    "nodemailer",
+    "imapflow",
+    "mailparser",
+    "sanitize-html",
+    "@whiskeysockets/baileys",
+    "whatsapp-rust-bridge",
+    "pino",
+    "qrcode",
+  ],
   experimental: {
     middlewareClientMaxBodySize: "150mb",
     serverActions: {

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { buildPayloadForOrder, dispatchSheetsSync } from "@/lib/sheetsSync";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { notifyOrderCompleted } from "@/lib/telegramService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 import { syncDcimOnOrderCompletion } from "@/lib/dcimService";
 import { requireAuth } from "@/lib/security";
 
@@ -139,6 +140,22 @@ export async function POST(
         completedAt,
       }).catch((err) => {
         console.error("Ticket completed Telegram notification error:", err);
+      });
+    }
+
+    // Trigger non-blocking WhatsApp Gateway notification when progress changes ticket status
+    if (statusSesudah !== statusSebelum) {
+      notifyOrderWhatsApp({
+        eventType: statusSesudah === "Completed" ? "COMPLETED" : "STATUS_CHANGED",
+        order: { ...order, status: statusSesudah, completed_at: completedAt },
+        popSiteId: order.pop_site_id,
+        statusLabel: statusSesudah,
+        actorName: newLog.user?.nama || "NOC Engineer",
+        note: newLog.catatan_progress,
+        testCount: order.test_results.length,
+        timestampDate: completedAt || new Date(),
+      }).catch((err) => {
+        console.error("Ticket progress WA notification error:", err);
       });
     }
 

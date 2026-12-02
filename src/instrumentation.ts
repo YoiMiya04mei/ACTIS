@@ -15,6 +15,11 @@ export async function register() {
     ensureUpdateHistorySynced().catch((err) => {
       console.error("[SystemUpdate] Startup sync error:", err);
     });
+
+    const { ensureWaGatewayAutoConnect } = await import("@/lib/waGatewayBuiltin");
+    ensureWaGatewayAutoConnect().catch((err) => {
+      console.error("[WA-Builtin] Startup auto-connect error:", err);
+    });
   }
 }
 

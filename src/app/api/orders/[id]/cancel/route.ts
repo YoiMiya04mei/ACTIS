@@ -4,6 +4,7 @@ import { requireAuth } from "@/lib/security";
 import { buildPayloadForOrder, dispatchSheetsSync } from "@/lib/sheetsSync";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { releaseDcimForOrder } from "@/lib/dcimService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 
 export async function POST(
   request: NextRequest,
@@ -100,6 +101,19 @@ export async function POST(
       statusSesudah: "Cancelled",
     }).then((payload) => {
       if (payload) dispatchSheetsSync(payload, orderId);
+    });
+
+    // Trigger non-blocking WhatsApp Gateway cancellation notification
+    notifyOrderWhatsApp({
+      eventType: "CANCELLED",
+      order: updatedOrder,
+      popSiteId: order.pop_site_id,
+      statusLabel: "Cancelled",
+      actorName: userName,
+      note: progressNote,
+      timestampDate: new Date(),
+    }).catch((err) => {
+      console.error("Ticket cancel WA notification error:", err);
     });
 
     return NextResponse.json({

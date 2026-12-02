@@ -5,6 +5,7 @@ import { generateSiteCode } from "@/lib/ticketUtils";
 import { ensureIcmpMonitorForSite } from "@/lib/icmpMonitorService";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { notifyOrderCompleted } from "@/lib/telegramService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 import { syncDcimOnOrderCompletion } from "@/lib/dcimService";
 import { requireAuth } from "@/lib/security";
 
@@ -244,6 +245,29 @@ export async function POST(
         completedAt: updatedOrder.completed_at,
       }).catch((err) => {
         console.error("Ticket completed Telegram notification error:", err);
+      });
+    }
+
+    // Trigger non-blocking WhatsApp Gateway notification for status changes & completions
+    if (status !== previousStatus) {
+      const waEvent =
+        status === "Completed"
+          ? "COMPLETED"
+          : status === "Cancelled"
+          ? "CANCELLED"
+          : "STATUS_CHANGED";
+      notifyOrderWhatsApp({
+        eventType: waEvent,
+        order: updatedOrder,
+        siteCode: completedSiteCode,
+        popSiteId: targetPopSiteId,
+        statusLabel: status,
+        actorName: userName,
+        note: progressNote,
+        testCount: order.test_results.length,
+        timestampDate: updatedOrder.completed_at || new Date(),
+      }).catch((err) => {
+        console.error("Ticket status WA notification error:", err);
       });
     }
 

@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.58",
+      "date": "2026-12-02T09:54:27+07:00",
+      "title": "WA Gateway Antrean Layanan ISP (ACTIS Built-in & Pihak Ke-3 + Pilih Grup)",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan engine WA Gateway internal ACTIS (Built-in Multi-Device via Baileys dengan QR Code & Pairing Code) tanpa layanan pihak ke-3"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan adapter WA Gateway pihak ke-3: META (API Resmi & Recommended), QONTAK, WATZAP, MOBICHAT, ON-PREMISE (WAHA/GoWA/Custom), PUSHWA, dan FONNTE"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan pemilih Grup WhatsApp tujuan (fetch daftar grup otomatis, grup utama + ekstra, input manual) serta trigger otomatis Tiket Baru, Perubahan Status/Cancel, Completed, dan tombol kirim manual WA di menu Antrean (/queue)"
+        },
+        {
+          "type": "improve",
+          "text": "Simpan seluruh kredensial API Gateway secara terenkripsi AES-256-GCM dan isolasi perubahan konfigurasi serta penautan perangkat khusus Administrator"
+        }
+      ]
+    },
+    {
       "version": "1.2.57",
       "date": "2026-12-01T16:45:37+07:00",
       "title": "Pilihan Lokasi Visit Neucentrix pada Surat Tugas & Berita Acara",

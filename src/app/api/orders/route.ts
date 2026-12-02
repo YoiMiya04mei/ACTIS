@@ -9,6 +9,7 @@ import {
   parseCoreNumbersJson,
 } from "@/lib/dcimUtils";
 import { reserveRackSlotForOrder, reserveOtbCoresForOrder } from "@/lib/dcimService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 import { requireAuth } from "@/lib/security";
 
 export async function GET(request: NextRequest) {
@@ -553,6 +554,17 @@ export async function POST(request: NextRequest) {
       progressNote: "Tiket aktivasi baru dibuat dan masuk antrean.",
     }).then((payload) => {
       if (payload) dispatchSheetsSync(payload, newOrder.id);
+    });
+
+    // Trigger async WhatsApp Gateway notification (non-blocking)
+    notifyOrderWhatsApp({
+      eventType: "CREATED",
+      order: newOrder,
+      actorName: auth.user.nama || nama_pic,
+      note: newOrder.catatan_tambahan || "Tiket aktivasi baru dibuat dan masuk antrean.",
+      timestampDate: newOrder.created_at,
+    }).catch((err) => {
+      console.error("Ticket created WA notification error:", err);
     });
 
     return NextResponse.json({

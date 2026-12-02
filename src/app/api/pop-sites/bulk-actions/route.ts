@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { parseBandwidthToMbps } from "@/lib/ticketUtils";
 import { buildPayloadForOrder, dispatchSheetsSync } from "@/lib/sheetsSync";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 import { requireAuth } from "@/lib/security";
 
 export async function POST(request: NextRequest) {
@@ -235,6 +236,17 @@ export async function POST(request: NextRequest) {
       }).then((payload) => {
         if (payload) dispatchSheetsSync(payload, newOrder.id);
       }).catch(() => {});
+
+      notifyOrderWhatsApp({
+        eventType: "CREATED",
+        order: newOrder,
+        siteCode: site.site_id,
+        actorName: auth.user.nama,
+        note: fullNotes,
+        timestampDate: newOrder.created_at,
+      }).catch((err) => {
+        console.error("Bulk lifecycle ticket WA notification error:", err);
+      });
 
       createdTickets.push({
         id: newOrder.id,

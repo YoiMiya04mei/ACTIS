@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { generateTicketNumber, parseBandwidthToMbps } from "@/lib/ticketUtils";
 import { buildPayloadForOrder, dispatchSheetsSync } from "@/lib/sheetsSync";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
+import { notifyOrderWhatsApp } from "@/lib/waGatewayService";
 import { requireAuth } from "@/lib/security";
 
 export async function POST(
@@ -152,6 +153,18 @@ export async function POST(
       progressNote: `Pengajuan tiket ${action_type} untuk POP Site [${site.site_id}] masuk ke antrian.`,
     }).then((payload) => {
       if (payload) dispatchSheetsSync(payload, newOrder.id);
+    });
+
+    // Trigger async WhatsApp Gateway notification (non-blocking)
+    notifyOrderWhatsApp({
+      eventType: "CREATED",
+      order: newOrder,
+      siteCode: site.site_id,
+      actorName: namaPelaku,
+      note: fullNotes,
+      timestampDate: newOrder.created_at,
+    }).catch((err) => {
+      console.error("Lifecycle ticket created WA notification error:", err);
     });
 
     return NextResponse.json({

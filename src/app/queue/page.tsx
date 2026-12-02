@@ -36,9 +36,14 @@ import {
   Square,
   Copy,
   Send,
+  MessageCircle,
 } from "lucide-react";
 import { DEFAULT_SERVER_OPTIONS } from "@/lib/ticketUtils";
 import TicketTelegramConfigModal from "@/components/TicketTelegramConfigModal";
+import TicketWhatsAppConfigModal from "@/components/TicketWhatsAppConfigModal";
+import SendQueueWhatsAppModal, {
+  type QueueOrderWaSummary,
+} from "@/components/SendQueueWhatsAppModal";
 
 interface OrderItem {
   id: string;
@@ -115,8 +120,11 @@ export default function QueueBoardPage() {
   const [selectedMedia, setSelectedMedia] = useState("Semua");
   const [selectedStatus, setSelectedStatus] = useState("Semua");
 
-  // Ticket Completion Telegram Bot Modal State
+  // Ticket Completion Telegram & WA Gateway Modal States
   const [isTicketTelegramModalOpen, setIsTicketTelegramModalOpen] = useState(false);
+  const [isWaConfigModalOpen, setIsWaConfigModalOpen] = useState(false);
+  const [waSendOrders, setWaSendOrders] = useState<QueueOrderWaSummary[]>([]);
+  const [waToastMessage, setWaToastMessage] = useState<string | null>(null);
 
   // Cancel Ticket Modal State
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -386,7 +394,17 @@ export default function QueueBoardPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsWaConfigModalOpen(true)}
+            className="inline-flex items-center px-3.5 py-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-xs font-bold shadow-sm transition"
+            title="Konfigurasi WA Gateway (ACTIS Built-in & Pihak Ke-3) untuk Notifikasi Grup Antrean ISP"
+          >
+            <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
+            WA Gateway Tiket
+          </button>
+
           <button
             type="button"
             onClick={() => setIsTicketTelegramModalOpen(true)}
@@ -936,6 +954,20 @@ export default function QueueBoardPage() {
               </div>
 
               <div className="flex items-center space-x-2">
+                {/* Kirim Tiket Terpilih ke Grup WhatsApp */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWaSendOrders(
+                      orders.filter((o) => selectedOrderIds.includes(o.id))
+                    )
+                  }
+                  className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-2xs cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 mr-1" />
+                  Kirim WA ({selectedOrderIds.length})
+                </button>
+
                 {/* Salin Nomor Tiket */}
                 <button
                   type="button"
@@ -1122,6 +1154,16 @@ export default function QueueBoardPage() {
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center space-x-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setWaSendOrders([order])}
+                            className="inline-flex items-center text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:text-emerald-900 dark:hover:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800 px-2.5 py-1.5 rounded-lg transition shadow-2xs cursor-pointer"
+                            title="Kirim detail tiket ini ke Grup WhatsApp"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 mr-1" />
+                            WA
+                          </button>
+
                           <Link
                             href={`/orders/${order.id}/progress`}
                             className="inline-flex items-center text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200/80 dark:border-blue-800 px-3 py-1.5 rounded-lg transition"
@@ -1392,9 +1434,32 @@ export default function QueueBoardPage() {
         </div>
       )}
 
+      {waToastMessage && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xl animate-in fade-in slide-in-from-bottom-3">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{waToastMessage}</span>
+        </div>
+      )}
+
       <TicketTelegramConfigModal
         isOpen={isTicketTelegramModalOpen}
         onClose={() => setIsTicketTelegramModalOpen(false)}
+      />
+
+      <TicketWhatsAppConfigModal
+        isOpen={isWaConfigModalOpen}
+        onClose={() => setIsWaConfigModalOpen(false)}
+      />
+
+      <SendQueueWhatsAppModal
+        isOpen={waSendOrders.length > 0}
+        orders={waSendOrders}
+        onClose={() => setWaSendOrders([])}
+        onOpenConfig={() => setIsWaConfigModalOpen(true)}
+        onSent={(msg) => {
+          setWaToastMessage(msg);
+          setTimeout(() => setWaToastMessage(null), 4500);
+        }}
       />
     </div>
   );
