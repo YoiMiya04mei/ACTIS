@@ -490,6 +490,7 @@ export interface TicketCompletedPayload {
   server?: string | null;
   infrastruktur?: string | null;
   media_koneksi?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -603,8 +604,14 @@ export async function notifyTicketCompleted(
         .join(" / ");
       specLines.push(`🏗️ <b>Infra / Media:</b> ${escapeHtml(infra)}`);
     }
-    if (payload.sid?.trim() || payload.ao?.trim() || payload.nomor_order?.trim()) {
+    if (
+      payload.backhaul?.trim() ||
+      payload.sid?.trim() ||
+      payload.ao?.trim() ||
+      payload.nomor_order?.trim()
+    ) {
       const refParts: string[] = [];
+      if (payload.backhaul?.trim()) refParts.push(`Backhaul: ${payload.backhaul.trim()}`);
       if (payload.sid?.trim()) refParts.push(`SID: ${payload.sid.trim()}`);
       if (payload.ao?.trim()) refParts.push(`AO: ${payload.ao.trim()}`);
       if (payload.nomor_order?.trim()) refParts.push(`Order: ${payload.nomor_order.trim()}`);
@@ -682,6 +689,7 @@ export interface OrderRecordForTelegram {
   server?: string | null;
   infrastruktur?: string | null;
   media_koneksi?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -739,6 +747,7 @@ export async function notifyOrderCompleted(params: {
     server: params.order.server,
     infrastruktur: params.order.infrastruktur,
     media_koneksi: params.order.media_koneksi,
+    backhaul: params.order.backhaul,
     sid: params.order.sid,
     ao: params.order.ao,
     nomor_order: params.order.nomor_order,

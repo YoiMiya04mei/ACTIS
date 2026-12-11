@@ -14,6 +14,8 @@ import {
   generateNocCoordinationText,
   DEDICATED_SERVICE_OPTIONS,
   DEFAULT_SERVER_OPTIONS,
+  DEFAULT_BACKHAUL_OPTIONS,
+  parseOptionsSettingList,
   getUpgradeOptions,
   getDowngradeOptions,
   parseBandwidthToMbps,
@@ -155,6 +157,7 @@ interface PopSiteDetail {
   infrastruktur?: string | null;
   media_koneksi?: string | null;
   sn_ont?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -192,6 +195,7 @@ export default function PopSiteDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [serverOptions, setServerOptions] = useState<string[]>(DEFAULT_SERVER_OPTIONS);
+  const [backhaulOptions, setBackhaulOptions] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
 
   // History classification tab on the right
   const [historyTab, setHistoryTab] = useState("Semua");
@@ -215,6 +219,7 @@ export default function PopSiteDetailPage({
     ip_private: "",
     server: "",
     sn_ont: "",
+    backhaul: "",
     sid: "",
     ao: "",
     nomor_order: "",
@@ -294,6 +299,21 @@ export default function PopSiteDetailPage({
               merged = Array.from(new Set([...merged, ...parsed.filter((x) => typeof x === "string" && x.trim())]));
             }
           }
+          if (data.success && data.data?.backhaul_options !== undefined) {
+            const parsedBackhaul = parseOptionsSettingList(
+              data.data.backhaul_options,
+              DEFAULT_BACKHAUL_OPTIONS
+            );
+            setBackhaulOptions(parsedBackhaul);
+            localStorage.setItem("actis_backhaul_options", JSON.stringify(parsedBackhaul));
+          } else {
+            const savedBackhaul = localStorage.getItem("actis_backhaul_options");
+            if (savedBackhaul !== null) {
+              setBackhaulOptions(
+                parseOptionsSettingList(savedBackhaul, DEFAULT_BACKHAUL_OPTIONS)
+              );
+            }
+          }
         }
       } catch {
         // fallback to defaults
@@ -362,6 +382,7 @@ export default function PopSiteDetailPage({
       infrastruktur: site.infrastruktur,
       media_koneksi: site.media_koneksi,
       sn_ont: site.sn_ont,
+      backhaul: site.backhaul,
       sid: site.sid,
       ao: site.ao,
       nomor_order: site.nomor_order,
@@ -484,6 +505,7 @@ export default function PopSiteDetailPage({
       ip_private: site.ip_private || "",
       server: site.server || "",
       sn_ont: site.sn_ont || "",
+      backhaul: site.backhaul || "",
       sid: site.sid || "",
       ao: site.ao || "",
       nomor_order: site.nomor_order || "",
@@ -563,6 +585,7 @@ export default function PopSiteDetailPage({
           ip_private: editForm.ip_private.trim() || null,
           server: editForm.server.trim() || null,
           sn_ont: editForm.sn_ont.trim() || null,
+          backhaul: editForm.backhaul.trim() || null,
           sid: editForm.sid.trim() || null,
           ao: editForm.ao.trim() || null,
           nomor_order: editForm.nomor_order.trim() || null,
@@ -623,7 +646,7 @@ export default function PopSiteDetailPage({
     site.media_koneksi?.toLowerCase().includes("telkom")
   );
   const hasCircuitParams = Boolean(
-    site.sid || site.ao || site.nomor_order || isMetronexia || isTelkom
+    site.backhaul || site.sid || site.ao || site.nomor_order || isMetronexia || isTelkom
   );
 
   const initialOrder = site.orders.find(
@@ -1071,6 +1094,12 @@ export default function PopSiteDetailPage({
                 </div>
 
                 <div className="grid grid-cols-1 gap-1.5 font-mono">
+                  {(isMetronexia || site.backhaul) && (
+                    <div className="flex items-center justify-between bg-white/80 dark:bg-slate-900/60 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
+                      <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400 font-medium">Backhaul (Metronexia):</span>
+                      <span className="font-bold text-indigo-700 dark:text-indigo-300">{site.backhaul || "-"}</span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between bg-white/80 dark:bg-slate-900/60 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
                     <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400 font-medium">Circuit ID (SID):</span>
                     <span className="font-bold text-slate-900 dark:text-slate-100">{site.sid || "-"}</span>
@@ -1983,7 +2012,59 @@ export default function PopSiteDetailPage({
                   </h4>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(editForm.infrastruktur.toLowerCase().includes("metronexia") ||
+                    Boolean(editForm.backhaul)) && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
+                        Backhaul (Khusus Metronexia)
+                      </label>
+                      <SearchableSelect
+                        value={editForm.backhaul}
+                        onChange={(val) => setEditForm({ ...editForm, backhaul: val })}
+                        options={backhaulOptions}
+                        placeholder="Pilih atau cari backhaul Metronexia..."
+                        icon={<Server className="w-4 h-4 text-indigo-600 shrink-0" />}
+                        allowCreate={currentUser?.role === "admin"}
+                        onCreateOption={async (newVal) => {
+                          if (currentUser?.role !== "admin") return;
+                          const trimmed = newVal.trim();
+                          if (!trimmed) return;
+                          const updated = Array.from(new Set([...backhaulOptions, trimmed]));
+                          setBackhaulOptions(updated);
+                          localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
+                          await fetch("/api/settings", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              key: "backhaul_options",
+                              value: JSON.stringify(updated),
+                            }),
+                          }).catch(() => {});
+                        }}
+                        createLabel="Tambah pilihan backhaul baru"
+                        allowDelete={currentUser?.role === "admin"}
+                        onDeleteOption={async (delVal) => {
+                          if (currentUser?.role !== "admin") return;
+                          const updated = backhaulOptions.filter((b) => b !== delVal);
+                          setBackhaulOptions(updated);
+                          if (editForm.backhaul === delVal) {
+                            setEditForm((prev) => ({ ...prev, backhaul: "" }));
+                          }
+                          localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
+                          await fetch("/api/settings", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              key: "backhaul_options",
+                              value: JSON.stringify(updated),
+                            }),
+                          }).catch(() => {});
+                        }}
+                      />
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
                       Circuit ID (SID)

@@ -124,6 +124,7 @@ interface PopSiteItem {
   infrastruktur?: string | null;
   media_koneksi?: string | null;
   sn_ont?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -1031,6 +1032,11 @@ export default function PopSitesListPage() {
                             >
                               {site.infrastruktur || site.media_koneksi || "-"}
                             </span>
+                            {site.backhaul && (
+                              <span className="block text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                                Backhaul: {site.backhaul}
+                              </span>
+                            )}
                             {site.sid && (
                               <span
                                 className={`block text-[10px] font-mono font-bold ${

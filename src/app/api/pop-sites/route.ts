@@ -61,6 +61,7 @@ export async function GET(request: NextRequest) {
         { media_koneksi: { contains: q } },
         { infrastruktur: { contains: q } },
         { server: { contains: q } },
+        { backhaul: { contains: q } },
         { sid: { contains: q } },
       ];
       const parsedVlan = parseInt(q, 10);

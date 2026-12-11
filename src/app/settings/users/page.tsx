@@ -33,8 +33,10 @@ import {
 import Link from "next/link";
 import {
   DEFAULT_SERVER_OPTIONS,
+  DEFAULT_BACKHAUL_OPTIONS,
   DEFAULT_INFRASTRUCTURE_OPTIONS,
   DEFAULT_MEDIA_OPTIONS,
+  parseOptionsSettingList,
 } from "@/lib/ticketUtils";
 import { REQUEST_BARANG_LOGIN_SETTING_KEY } from "@/lib/requestBarangAuth";
 
@@ -321,6 +323,36 @@ export default function UserSettingsPage() {
     loadMediaSettings();
   }, []);
 
+  // Backhaul Management State (Admin only)
+  const [backhaulList, setBackhaulList] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
+  const [newBackhaulName, setNewBackhaulName] = useState("");
+  const [backhaulSuccess, setBackhaulSuccess] = useState<string | null>(null);
+  const [backhaulError, setBackhaulError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loadBackhaulSettings = async () => {
+      try {
+        const saved = localStorage.getItem("actis_backhaul_options");
+        if (saved !== null) {
+          setBackhaulList(parseOptionsSettingList(saved, DEFAULT_BACKHAUL_OPTIONS));
+        }
+        const res = await fetch("/api/settings");
+        const json = await res.json();
+        if (json.success && json.data?.backhaul_options !== undefined) {
+          const remoteList = parseOptionsSettingList(
+            json.data.backhaul_options,
+            DEFAULT_BACKHAUL_OPTIONS
+          );
+          setBackhaulList(remoteList);
+          localStorage.setItem("actis_backhaul_options", JSON.stringify(remoteList));
+        }
+      } catch (e) {
+        console.error("Failed to load backhaul options:", e);
+      }
+    };
+    loadBackhaulSettings();
+  }, []);
+
   const handleAdminAddMedia = async (e: React.FormEvent) => {
     e.preventDefault();
     setMediaError(null);
@@ -448,6 +480,71 @@ export default function UserSettingsPage() {
       }
     } catch (err: any) {
       setServerError(err.message || "Gagal menghapus server.");
+    }
+  };
+
+  const handleAdminAddBackhaul = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBackhaulError(null);
+    setBackhaulSuccess(null);
+    const trimmed = newBackhaulName.trim();
+    if (!trimmed) {
+      setBackhaulError("Nama backhaul tidak boleh kosong.");
+      return;
+    }
+    if (backhaulList.includes(trimmed)) {
+      setBackhaulError(`Backhaul '${trimmed}' sudah ada dalam daftar.`);
+      return;
+    }
+    const updated = [...backhaulList, trimmed];
+    setBackhaulList(updated);
+    setNewBackhaulName("");
+    try {
+      localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "backhaul_options",
+          value: JSON.stringify(updated),
+          actorRole: currentUser?.role,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setBackhaulError(data.error || "Gagal menyimpan pilihan backhaul.");
+      } else {
+        setBackhaulSuccess(`Backhaul '${trimmed}' berhasil ditambahkan ke pilihan.`);
+        setTimeout(() => setBackhaulSuccess(null), 2500);
+      }
+    } catch (err: any) {
+      setBackhaulError(err.message || "Gagal menyimpan pilihan backhaul.");
+    }
+  };
+
+  const handleAdminDeleteBackhaul = async (backhaulToDelete: string) => {
+    const updated = backhaulList.filter((b) => b !== backhaulToDelete);
+    setBackhaulList(updated);
+    try {
+      localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "backhaul_options",
+          value: JSON.stringify(updated),
+          actorRole: currentUser?.role,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setBackhaulError(data.error || "Gagal menghapus pilihan backhaul.");
+      } else {
+        setBackhaulSuccess(`Backhaul '${backhaulToDelete}' berhasil dihapus.`);
+        setTimeout(() => setBackhaulSuccess(null), 2500);
+      }
+    } catch (err: any) {
+      setBackhaulError(err.message || "Gagal menghapus pilihan backhaul.");
     }
   };
 
@@ -1510,6 +1607,79 @@ export default function UserSettingsPage() {
                     }}
                     className="p-0.5 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer ml-1"
                     title={`Hapus infrastruktur ${infra}`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Backhaul (Khusus Metronexia) Management Section (Admin Only) */}
+          <div className="p-4 sm:p-5 border-t border-slate-100 bg-violet-50/30">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
+                  <Server className="w-4 h-4 text-violet-600" />
+                  <span>Manajemen Pilihan Backhaul (Metronexia)</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">
+                    {backhaulList.length} Backhaul
+                  </span>
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Daftar pilihan Backhaul yang muncul saat memilih infrastruktur METRONEXIA pada formulir tiket.
+                </p>
+              </div>
+
+              <form onSubmit={handleAdminAddBackhaul} className="flex items-center space-x-2 w-full sm:w-auto">
+                <input
+                  type="text"
+                  value={newBackhaulName}
+                  onChange={(e) => setNewBackhaulName(e.target.value)}
+                  placeholder="Nama backhaul baru..."
+                  className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-violet-600 transition flex-1 sm:w-64"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center space-x-1 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah</span>
+                </button>
+              </form>
+            </div>
+
+            {backhaulError && (
+              <div className="mb-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{backhaulError}</span>
+              </div>
+            )}
+
+            {backhaulSuccess && (
+              <div className="mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center space-x-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{backhaulSuccess}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              {backhaulList.map((bh) => (
+                <div
+                  key={bh}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-white rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 shadow-2xs group hover:border-slate-300 transition"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-500" />
+                  <span>{bh}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (await confirmDialog(`Hapus backhaul "${bh}" dari daftar pilihan?`)) {
+                        handleAdminDeleteBackhaul(bh);
+                      }
+                    }}
+                    className="p-0.5 rounded text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer ml-1"
+                    title={`Hapus backhaul ${bh}`}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>

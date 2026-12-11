@@ -74,6 +74,7 @@ export async function GET(request: NextRequest) {
         { alamat_instalasi: { contains: q } },
         { media_koneksi: { contains: q } },
         { server: { contains: q } },
+        { backhaul: { contains: q } },
         { as_number: { contains: q } },
         { sub_layanan: { contains: q } },
       ];
@@ -215,6 +216,7 @@ export async function POST(request: NextRequest) {
       sn_perangkat,
       prefix_advertise,
       as_number,
+      backhaul,
       sid,
       ao,
       nomor_order,
@@ -324,22 +326,33 @@ export async function POST(request: NextRequest) {
     // Conditional rule for Metro Telkom & Metronexia
     const isTelkom = media_koneksi && media_koneksi.trim().toLowerCase().includes("telkom");
     const isMetronexia = infrastruktur && infrastruktur.trim().toLowerCase().includes("metronexia");
+    let finalBackhaul = null;
     let finalSid = null;
     let finalAo = null;
     let finalNomorOrder = null;
 
     if (isTelkom || isMetronexia) {
+      if (isMetronexia && (!backhaul || !String(backhaul).trim())) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi.",
+          },
+          { status: 400 }
+        );
+      }
       if (!sid || !ao || !nomor_order) {
         return NextResponse.json(
           {
             success: false,
             error: isMetronexia
-              ? "Untuk infrastruktur 'METRONEXIA', field SID, AO, dan No. Order wajib diisi."
+              ? "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi."
               : "Untuk media 'Metro Telkom', field SID, AO, dan Nomor Order wajib diisi.",
           },
           { status: 400 }
         );
       }
+      finalBackhaul = isMetronexia && backhaul ? String(backhaul).trim() : null;
       finalSid = String(sid).trim();
       finalAo = String(ao).trim();
       finalNomorOrder = String(nomor_order).trim();
@@ -467,6 +480,7 @@ export async function POST(request: NextRequest) {
         sn_perangkat: sn_perangkat ? String(sn_perangkat).trim() : null,
         prefix_advertise: prefixArr.length > 0 ? JSON.stringify(prefixArr) : null,
         as_number: as_number ? String(as_number).trim() : null,
+        backhaul: finalBackhaul,
         sid: finalSid,
         ao: finalAo,
         nomor_order: finalNomorOrder,

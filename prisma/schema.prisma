@@ -77,7 +77,8 @@ model PopSiteOrder {
   prefix_advertise   String?   // JSON string array: ["103.xxx/24"]
   as_number          String?   // e.g. "AS13335"
   
-  // Metro Telkom conditional fields
+  // Metro Telkom / Metronexia conditional fields
+  backhaul           String?
   sid                String?
   ao                 String?
   nomor_order        String?
@@ -146,6 +147,7 @@ model PopSite {
   prefix_advertise   String?
   as_number          String?
 
+  backhaul           String?
   sid                String?
   ao                 String?
   nomor_order        String?

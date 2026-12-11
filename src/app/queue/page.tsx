@@ -71,6 +71,7 @@ interface OrderItem {
   infrastruktur?: string | null;
   media_koneksi?: string | null;
   sn_ont?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -1128,6 +1129,11 @@ export default function QueueBoardPage() {
                           >
                             {order.infrastruktur || order.media_koneksi || order.interkoneksi || order.tipe_layanan_collo || order.sub_layanan || "-"}
                           </span>
+                          {order.backhaul && (
+                            <span className="block text-[10px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                              Backhaul: {order.backhaul}
+                            </span>
+                          )}
                           {order.sid && (
                             <span
                               className={`block text-[10px] font-mono font-bold ${

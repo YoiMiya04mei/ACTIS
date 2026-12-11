@@ -80,6 +80,37 @@ export const DEFAULT_SERVER_OPTIONS: string[] = [
 ];
 
 /**
+ * Standard Metronexia Backhaul Options (awalnya mengikuti daftar Server default, dapat disesuaikan Admin)
+ */
+export const DEFAULT_BACKHAUL_OPTIONS: string[] = [...DEFAULT_SERVER_OPTIONS];
+
+/**
+ * Parse JSON string array from system_settings or localStorage cleanly while deduplicating empty values.
+ */
+export function parseOptionsSettingList(
+  rawJson: string | null | undefined,
+  fallback: readonly string[]
+): string[] {
+  if (!rawJson) return [...fallback];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (Array.isArray(parsed)) {
+      const cleaned = Array.from(
+        new Set(
+          parsed
+            .map((item) => (typeof item === "string" ? item.trim() : ""))
+            .filter((item) => item.length > 0)
+        )
+      );
+      return cleaned;
+    }
+  } catch {
+    // Fallback to defaults if stored value is malformed JSON
+  }
+  return [...fallback];
+}
+
+/**
  * Standard ISP Infrastructure Options
  */
 export const DEFAULT_INFRASTRUCTURE_OPTIONS: string[] = [
@@ -172,6 +203,7 @@ export function generateNocCoordinationText(order: {
   sn_perangkat?: string | null;
   prefix_advertise?: string | null;
   as_number?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -299,6 +331,7 @@ export function generateNocCoordinationText(order: {
     text += `
 
 🏢 *METRONEXIA INTEGRATION*
+• Backhaul      : ${order.backhaul || "-"}
 • SID Metronexia: ${order.sid || "-"}
 • AO Metronexia : ${order.ao || "-"}
 • No. Order     : ${order.nomor_order || "-"}`;

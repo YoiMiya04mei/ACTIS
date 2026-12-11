@@ -110,6 +110,7 @@ export async function POST(
         infrastruktur: site.infrastruktur,
         media_koneksi: site.media_koneksi,
         sn_ont: site.sn_ont,
+        backhaul: site.backhaul,
         sid: site.sid,
         ao: site.ao,
         nomor_order: site.nomor_order,

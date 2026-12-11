@@ -48,12 +48,15 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { MetronexiaConfigSection } from "@/components/MetronexiaConfigSection";
 import { VlanAvailabilityHint } from "@/components/VlanAvailabilityHint";
 import {
   DEDICATED_SERVICE_OPTIONS,
   DEFAULT_SERVER_OPTIONS,
+  DEFAULT_BACKHAUL_OPTIONS,
   DEFAULT_INFRASTRUCTURE_OPTIONS,
   DEFAULT_MEDIA_OPTIONS,
+  parseOptionsSettingList,
 } from "@/lib/ticketUtils";
 
 export default function NewOrderPage() {
@@ -317,6 +320,77 @@ export default function NewOrderPage() {
     }
   };
 
+  // Backhaul Options State (khusus METRONEXIA, terpisah dari Server dengan pilihan awal sama & dikelola Admin)
+  const [backhaulOptions, setBackhaulOptions] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
+
+  useEffect(() => {
+    const loadBackhauls = async () => {
+      try {
+        const saved = localStorage.getItem("actis_backhaul_options");
+        if (saved !== null) {
+          const parsedLocal = parseOptionsSettingList(saved, DEFAULT_BACKHAUL_OPTIONS);
+          setBackhaulOptions(parsedLocal);
+        }
+
+        const res = await fetch("/api/settings");
+        const json = await res.json();
+        if (json.success && json.data?.backhaul_options !== undefined) {
+          const remoteList = parseOptionsSettingList(
+            json.data.backhaul_options,
+            DEFAULT_BACKHAUL_OPTIONS
+          );
+          setBackhaulOptions(remoteList);
+          localStorage.setItem("actis_backhaul_options", JSON.stringify(remoteList));
+          setBackhaul((prev) => (prev && remoteList.includes(prev) ? prev : remoteList[0] || ""));
+          setBackhaulEntDedicated((prev) =>
+            prev && remoteList.includes(prev) ? prev : remoteList[0] || ""
+          );
+        }
+      } catch (e) {
+        console.error("Error loading backhaul options:", e);
+      }
+    };
+    loadBackhauls();
+  }, []);
+
+  const persistBackhaulOptions = async (updated: string[]) => {
+    setBackhaulOptions(updated);
+    try {
+      localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
+      await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: "backhaul_options",
+          value: JSON.stringify(updated),
+          actorRole: currentUser?.role,
+        }),
+      });
+    } catch (err) {
+      console.error("Failed to save backhaul options:", err);
+    }
+  };
+
+  const handleAddNewBackhaul = async (newBackhaul: string) => {
+    if (!isAdmin) return;
+    const trimmed = newBackhaul.trim();
+    if (!trimmed) return;
+    const updated = Array.from(new Set([...backhaulOptions, trimmed]));
+    await persistBackhaulOptions(updated);
+  };
+
+  const handleDeleteBackhaul = async (backhaulToDelete: string) => {
+    if (!isAdmin) return;
+    const updated = backhaulOptions.filter((b) => b !== backhaulToDelete);
+    if (backhaul === backhaulToDelete) {
+      setBackhaul(updated[0] || "");
+    }
+    if (backhaulEntDedicated === backhaulToDelete) {
+      setBackhaulEntDedicated(updated[0] || "");
+    }
+    await persistBackhaulOptions(updated);
+  };
+
   // 1. POP Site Specific State
   const [ipPublic, setIpPublic] = useState("");
   const [ipPrivate, setIpPrivate] = useState("");
@@ -327,7 +401,8 @@ export default function NewOrderPage() {
   const [mediaKoneksi, setMediaKoneksi] = useState("SFP");
   const [snOnt, setSnOnt] = useState("");
 
-  // Metro Telkom Conditional State (for POP Site & LocalLoop)
+  // Metro Telkom / Metronexia Conditional State (for POP Site & LocalLoop)
+  const [backhaul, setBackhaul] = useState(DEFAULT_BACKHAUL_OPTIONS[0] || "JAKARTA P1");
   const [sid, setSid] = useState("TELKOM-METRO-9812");
   const [ao, setAo] = useState("AO-2026-JKT-8821");
   const [nomorOrder, setNomorOrder] = useState("ORD-TLK-771290");
@@ -384,6 +459,9 @@ export default function NewOrderPage() {
   const [infrastrukturEntDedicated, setInfrastrukturEntDedicated] = useState<string>("JDP");
   const [mediaKoneksiEntDedicated, setMediaKoneksiEntDedicated] = useState("SFP");
   const [snOntEntDedicated, setSnOntEntDedicated] = useState("");
+  const [backhaulEntDedicated, setBackhaulEntDedicated] = useState(
+    DEFAULT_BACKHAUL_OPTIONS[0] || "JAKARTA P1"
+  );
   const [sidEntDedicated, setSidEntDedicated] = useState("TELKOM-METRO-9812");
   const [aoEntDedicated, setAoEntDedicated] = useState("AO-2026-JKT-8821");
   const [nomorOrderEntDedicated, setNomorOrderEntDedicated] = useState("ORD-TLK-771290");
@@ -472,8 +550,10 @@ export default function NewOrderPage() {
       }
 
       if (isMetronexia) {
-        if (!sid.trim() || !ao.trim() || !nomorOrder.trim()) {
-          setErrorMessage("Untuk infrastruktur 'METRONEXIA', field SID, AO, dan No. Order wajib diisi lengkap.");
+        if (!backhaul.trim() || !sid.trim() || !ao.trim() || !nomorOrder.trim()) {
+          setErrorMessage(
+            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+          );
           return;
         }
       }
@@ -496,6 +576,7 @@ export default function NewOrderPage() {
         infrastruktur: infrastruktur,
         media_koneksi: mediaKoneksi,
         sn_ont: snOnt.trim() || null,
+        backhaul: isMetronexia ? backhaul.trim() : null,
         sid: hasCarrierDetails ? sid.trim() : null,
         ao: hasCarrierDetails ? ao.trim() : null,
         nomor_order: hasCarrierDetails ? nomorOrder.trim() : null,
@@ -548,8 +629,10 @@ export default function NewOrderPage() {
           return;
         }
 
-        if (isMetronexia && (!sid.trim() || !ao.trim() || !nomorOrder.trim())) {
-          setErrorMessage("Untuk infrastruktur 'METRONEXIA', field SID, AO, dan No. Order wajib diisi lengkap.");
+        if (isMetronexia && (!backhaul.trim() || !sid.trim() || !ao.trim() || !nomorOrder.trim())) {
+          setErrorMessage(
+            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+          );
           return;
         }
 
@@ -578,6 +661,7 @@ export default function NewOrderPage() {
           port_media: portMediaLocalLoop.trim(),
           sn_ont: snOntLocalLoop.trim() || null,
           media_koneksi: mediaKoneksiLocalLoop.trim(),
+          backhaul: isMetronexia ? backhaul.trim() : null,
           sid: hasCarrierDetails ? sid.trim() : null,
           ao: hasCarrierDetails ? ao.trim() : null,
           nomor_order: hasCarrierDetails ? nomorOrder.trim() : null,
@@ -677,8 +761,16 @@ export default function NewOrderPage() {
           return;
         }
 
-        if (isMetronexia && (!sidEntDedicated.trim() || !aoEntDedicated.trim() || !nomorOrderEntDedicated.trim())) {
-          setErrorMessage("Untuk infrastruktur 'METRONEXIA', field SID, AO, dan No. Order wajib diisi lengkap.");
+        if (
+          isMetronexia &&
+          (!backhaulEntDedicated.trim() ||
+            !sidEntDedicated.trim() ||
+            !aoEntDedicated.trim() ||
+            !nomorOrderEntDedicated.trim())
+        ) {
+          setErrorMessage(
+            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+          );
           return;
         }
 
@@ -695,6 +787,7 @@ export default function NewOrderPage() {
           infrastruktur: infrastrukturEntDedicated.trim(),
           media_koneksi: mediaKoneksiEntDedicated.trim(),
           sn_ont: snOntEntDedicated.trim() || null,
+          backhaul: isMetronexia ? backhaulEntDedicated.trim() : null,
           sid: hasCarrierDetails ? sidEntDedicated.trim() : null,
           ao: hasCarrierDetails ? aoEntDedicated.trim() : null,
           nomor_order: hasCarrierDetails ? nomorOrderEntDedicated.trim() : null,
@@ -1252,56 +1345,21 @@ export default function NewOrderPage() {
 
             {/* Section 3: Conditional METRONEXIA */}
             {infrastruktur.trim().toLowerCase().includes("metronexia") && (
-              <div className="bg-indigo-50/70 border border-indigo-300/80 rounded-2xl p-6 space-y-4 animate-fadeIn">
-                <div className="flex items-center space-x-2 text-indigo-950 font-bold">
-                  <Network className="w-5 h-5 text-indigo-600" />
-                  <h3 className="text-sm">Konfigurasi Khusus Infrastruktur METRONEXIA</h3>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                      SID (khusus Metronexia) <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={sid}
-                      onChange={(e) => setSid(e.target.value)}
-                      placeholder="Contoh: SID-MTX-9821"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                      AO (khusus Metronexia) <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={ao}
-                      onChange={(e) => setAo(e.target.value)}
-                      placeholder="Contoh: AO-MTX-2026-01"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                      No. Order ( Khusus Metronexia) <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={nomorOrder}
-                      onChange={(e) => setNomorOrder(e.target.value)}
-                      placeholder="Contoh: ORD-MTX-7712"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                    />
-                  </div>
-                </div>
-                <p className="text-[11px] text-indigo-700">
-                  Data SID, AO, dan No. Order khusus Metronexia wajib diisi untuk koordinasi aktivasi link & cross-connect antar NOC.
-                </p>
-              </div>
+              <MetronexiaConfigSection
+                accent="indigo"
+                backhaul={backhaul}
+                onBackhaulChange={setBackhaul}
+                backhaulOptions={backhaulOptions}
+                isAdmin={isAdmin}
+                onCreateBackhaul={handleAddNewBackhaul}
+                onDeleteBackhaul={handleDeleteBackhaul}
+                sid={sid}
+                onSidChange={setSid}
+                ao={ao}
+                onAoChange={setAo}
+                nomorOrder={nomorOrder}
+                onNomorOrderChange={setNomorOrder}
+              />
             )}
 
             {/* Section 4: Conditional Metro Telkom */}
@@ -1678,56 +1736,21 @@ export default function NewOrderPage() {
 
               {/* Conditional METRONEXIA for LocalLoop */}
               {infrastrukturLocalLoop.trim().toLowerCase().includes("metronexia") && (
-                <div className="bg-emerald-50/70 border border-emerald-300/80 rounded-2xl p-6 space-y-4 animate-fadeIn">
-                  <div className="flex items-center space-x-2 text-emerald-950 font-bold">
-                    <Network className="w-5 h-5 text-emerald-600" />
-                    <h3 className="text-sm">Konfigurasi Khusus Infrastruktur METRONEXIA</h3>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                        SID (khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={sid}
-                        onChange={(e) => setSid(e.target.value)}
-                        placeholder="Contoh: SID-MTX-9821"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                        AO (khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={ao}
-                        onChange={(e) => setAo(e.target.value)}
-                        placeholder="Contoh: AO-MTX-2026-01"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-emerald-950 mb-1">
-                        No. Order ( Khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={nomorOrder}
-                        onChange={(e) => setNomorOrder(e.target.value)}
-                        placeholder="Contoh: ORD-MTX-7712"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-emerald-700">
-                    Data SID, AO, dan No. Order khusus Metronexia wajib diisi untuk koordinasi aktivasi link & cross-connect antar NOC.
-                  </p>
-                </div>
+                <MetronexiaConfigSection
+                  accent="emerald"
+                  backhaul={backhaul}
+                  onBackhaulChange={setBackhaul}
+                  backhaulOptions={backhaulOptions}
+                  isAdmin={isAdmin}
+                  onCreateBackhaul={handleAddNewBackhaul}
+                  onDeleteBackhaul={handleDeleteBackhaul}
+                  sid={sid}
+                  onSidChange={setSid}
+                  ao={ao}
+                  onAoChange={setAo}
+                  nomorOrder={nomorOrder}
+                  onNomorOrderChange={setNomorOrder}
+                />
               )}
 
               {/* Conditional Metro Telkom for LocalLoop */}
@@ -2879,56 +2902,21 @@ export default function NewOrderPage() {
 
               {/* Conditional METRONEXIA */}
               {infrastrukturEntDedicated.trim().toLowerCase().includes("metronexia") && (
-                <div className="bg-indigo-50/70 border border-indigo-300/80 rounded-2xl p-6 space-y-4 animate-fadeIn">
-                  <div className="flex items-center space-x-2 text-indigo-950 font-bold">
-                    <Network className="w-5 h-5 text-indigo-600" />
-                    <h3 className="text-sm">Konfigurasi Khusus Infrastruktur METRONEXIA</h3>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                        SID (khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={sidEntDedicated}
-                        onChange={(e) => setSidEntDedicated(e.target.value)}
-                        placeholder="Contoh: SID-MTX-9821"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                        AO (khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={aoEntDedicated}
-                        onChange={(e) => setAoEntDedicated(e.target.value)}
-                        placeholder="Contoh: AO-MTX-2026-01"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold uppercase text-indigo-950 mb-1">
-                        No. Order ( Khusus Metronexia) <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={nomorOrderEntDedicated}
-                        onChange={(e) => setNomorOrderEntDedicated(e.target.value)}
-                        placeholder="Contoh: ORD-MTX-7712"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-indigo-700">
-                    Data SID, AO, dan No. Order khusus Metronexia wajib diisi untuk koordinasi aktivasi link & cross-connect antar NOC.
-                  </p>
-                </div>
+                <MetronexiaConfigSection
+                  accent="indigo"
+                  backhaul={backhaulEntDedicated}
+                  onBackhaulChange={setBackhaulEntDedicated}
+                  backhaulOptions={backhaulOptions}
+                  isAdmin={isAdmin}
+                  onCreateBackhaul={handleAddNewBackhaul}
+                  onDeleteBackhaul={handleDeleteBackhaul}
+                  sid={sidEntDedicated}
+                  onSidChange={setSidEntDedicated}
+                  ao={aoEntDedicated}
+                  onAoChange={setAoEntDedicated}
+                  nomorOrder={nomorOrderEntDedicated}
+                  onNomorOrderChange={setNomorOrderEntDedicated}
+                />
               )}
 
               {/* Conditional Metro Telkom */}

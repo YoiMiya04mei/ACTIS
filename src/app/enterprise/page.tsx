@@ -121,6 +121,7 @@ interface EnterpriseSiteItem {
   infrastruktur?: string | null;
   media_koneksi?: string | null;
   sn_ont?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -968,6 +969,11 @@ export default function EnterpriseListPage() {
                           <span className="font-medium text-slate-700 dark:text-slate-300">
                             {site.media_koneksi || site.interkoneksi || site.port_media || site.server || "-"}
                           </span>
+                          {site.backhaul && (
+                            <span className="block text-[10px] font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                              Backhaul: {site.backhaul}
+                            </span>
+                          )}
                           {site.sid && (
                             <span className="block text-[10px] font-mono text-amber-700 dark:text-amber-400 font-bold">
                               SID: {site.sid}

@@ -159,6 +159,7 @@ export async function POST(request: NextRequest) {
           if (row.ip_public !== undefined) updateData.ip_public = row.ip_public;
           if (row.ip_private !== undefined) updateData.ip_private = row.ip_private;
           if (row.sn_ont !== undefined) updateData.sn_ont = row.sn_ont;
+          if (row.backhaul !== undefined) updateData.backhaul = row.backhaul;
           if (row.sid !== undefined) updateData.sid = row.sid;
           if (row.ao !== undefined) updateData.ao = row.ao;
           if (row.nomor_order !== undefined) updateData.nomor_order = row.nomor_order;
@@ -194,6 +195,7 @@ export async function POST(request: NextRequest) {
           if (row.ip_public !== undefined) checkDiff("ip_public", "IP Public", existingSite.ip_public, updateData.ip_public);
           if (row.ip_private !== undefined) checkDiff("ip_private", "IP Private", existingSite.ip_private, updateData.ip_private);
           if (row.sn_ont !== undefined) checkDiff("sn_ont", "SN ONT", existingSite.sn_ont, updateData.sn_ont);
+          if (row.backhaul !== undefined) checkDiff("backhaul", "Backhaul", existingSite.backhaul, updateData.backhaul);
           if (row.sid !== undefined) checkDiff("sid", "Circuit ID (SID)", existingSite.sid, updateData.sid);
           if (row.ao !== undefined) checkDiff("ao", "Account Order (AO)", existingSite.ao, updateData.ao);
           if (row.nomor_order !== undefined) checkDiff("nomor_order", "Nomor Order Provider", existingSite.nomor_order, updateData.nomor_order);
@@ -299,6 +301,7 @@ export async function POST(request: NextRequest) {
               ip_public: row.ip_public?.trim() || null,
               ip_private: row.ip_private?.trim() || null,
               sn_ont: row.sn_ont?.trim() || null,
+              backhaul: row.backhaul?.trim() || null,
               sid: row.sid?.trim() || null,
               ao: row.ao?.trim() || null,
               nomor_order: row.nomor_order?.trim() || null,
@@ -326,6 +329,7 @@ export async function POST(request: NextRequest) {
               ip_public: site.ip_public,
               ip_private: site.ip_private,
               sn_ont: site.sn_ont,
+              backhaul: site.backhaul,
               sid: site.sid,
               ao: site.ao,
               nomor_order: site.nomor_order,
@@ -359,6 +363,7 @@ export async function POST(request: NextRequest) {
             { field: "ip_public", label: "IP Public", old_value: "-", new_value: site.ip_public || "-" },
             { field: "ip_private", label: "IP Private", old_value: "-", new_value: site.ip_private || "-" },
             { field: "sn_ont", label: "SN ONT", old_value: "-", new_value: site.sn_ont || "-" },
+            { field: "backhaul", label: "Backhaul", old_value: "-", new_value: site.backhaul || "-" },
             { field: "sid", label: "Circuit ID (SID)", old_value: "-", new_value: site.sid || "-" },
             { field: "ao", label: "Account Order (AO)", old_value: "-", new_value: site.ao || "-" },
             { field: "nomor_order", label: "Nomor Order Provider", old_value: "-", new_value: site.nomor_order || "-" },

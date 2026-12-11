@@ -126,6 +126,7 @@ export async function PATCH(
         { key: "ip_private", label: "IP Private" },
         { key: "server", label: "Server / BRAS Aggregator" },
         { key: "sn_ont", label: "SN ONT / Modem" },
+        { key: "backhaul", label: "Backhaul (Metronexia)" },
         { key: "sid", label: "Circuit ID (SID)" },
         { key: "ao", label: "Account Order (AO)" },
         { key: "nomor_order", label: "Nomor Order Provider" },

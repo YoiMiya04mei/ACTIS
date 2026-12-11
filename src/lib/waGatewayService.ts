@@ -45,6 +45,7 @@ export interface OrderRecordForWhatsApp {
   server?: string | null;
   infrastruktur?: string | null;
   media_koneksi?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -746,8 +747,14 @@ export function buildTicketWaMessage(params: {
         .join(" / ");
       specLines.push(`🏗️ *Infra / Media:* ${infra}`);
     }
-    if (order.sid?.trim() || order.ao?.trim() || order.nomor_order?.trim()) {
+    if (
+      order.backhaul?.trim() ||
+      order.sid?.trim() ||
+      order.ao?.trim() ||
+      order.nomor_order?.trim()
+    ) {
       const refParts: string[] = [];
+      if (order.backhaul?.trim()) refParts.push(`Backhaul: ${order.backhaul.trim()}`);
       if (order.sid?.trim()) refParts.push(`SID: ${order.sid.trim()}`);
       if (order.ao?.trim()) refParts.push(`AO: ${order.ao.trim()}`);
       if (order.nomor_order?.trim()) refParts.push(`Order: ${order.nomor_order.trim()}`);

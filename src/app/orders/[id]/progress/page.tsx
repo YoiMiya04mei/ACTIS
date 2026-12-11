@@ -82,6 +82,7 @@ interface OrderDetail {
   otb_core_numbers?: string | null;
   prefix_advertise?: string | null;
   as_number?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -867,13 +868,14 @@ export default function NocWorkspacePage({
             )}
 
             {/* Conditional Metronexia Specs */}
-            {isMetronexia && order.sid && (
+            {isMetronexia && (order.backhaul || order.sid) && (
               <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/90 space-y-2 text-xs">
                 <div className="flex items-center space-x-1.5 text-indigo-900 font-bold">
                   <Network className="w-3.5 h-3.5 text-indigo-700" />
                   <span>Metronexia Circuit Data</span>
                 </div>
                 <div className="grid grid-cols-1 gap-1 text-indigo-950 font-mono">
+                  <p><span className="text-indigo-800 font-sans">Backhaul:</span> <span className="font-bold">{order.backhaul || "-"}</span></p>
                   <p><span className="text-indigo-800 font-sans">SID:</span> <span className="font-bold">{order.sid || "-"}</span></p>
                   <p><span className="text-indigo-800 font-sans">AO:</span> <span className="font-bold">{order.ao || "-"}</span></p>
                   <p><span className="text-indigo-800 font-sans">No. Order:</span> <span className="font-bold">{order.nomor_order || "-"}</span></p>

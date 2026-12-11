@@ -26,6 +26,7 @@ export interface SyncPayload {
   infrastruktur?: string | null;
   media_koneksi?: string | null;
   sn_ont?: string | null;
+  backhaul?: string | null;
   sid?: string | null;
   ao?: string | null;
   nomor_order?: string | null;
@@ -215,6 +216,7 @@ export async function buildPayloadForOrder(
     infrastruktur: order.infrastruktur,
     media_koneksi: order.media_koneksi,
     sn_ont: order.sn_ont,
+    backhaul: order.backhaul,
     sid: order.sid,
     ao: order.ao,
     nomor_order: order.nomor_order,

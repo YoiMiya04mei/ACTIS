@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.62",
+      "date": "2026-12-11T16:03:08+07:00",
+      "title": "Kolom Pilihan Backhaul Khusus Infrastruktur Metronexia",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan kolom Backhaul wajib dengan dropdown pencarian (SearchableSelect) saat memilih infrastruktur METRONEXIA pada form POP Site, LocalLoop, dan Enterprise Dedicated"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan pengaturan daftar pilihan backhaul_options terpisah (default mengikuti daftar Server, tambah/hapus khusus Administrator) di form registrasi dan halaman Pengaturan"
+        },
+        {
+          "type": "improve",
+          "text": "Tampilkan dan dukung edit kolom Backhaul pada detail & daftar POP Site/Enterprise, progress tiket, teks koordinasi NOC, notifikasi WA/Telegram, Google Sheets Sync, serta import CSV"
+        }
+      ]
+    },
+    {
       "version": "1.2.61",
       "date": "2026-12-02T15:20:06+07:00",
       "title": "Perbaikan Fault-Tolerant Auto-Sync Grup WhatsApp & Diagnostik Koneksi",

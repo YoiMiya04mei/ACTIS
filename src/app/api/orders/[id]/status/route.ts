@@ -109,6 +109,7 @@ export async function POST(
             sn_perangkat: order.sn_perangkat,
             prefix_advertise: order.prefix_advertise,
             as_number: order.as_number,
+            backhaul: order.backhaul,
             sid: order.sid,
             ao: order.ao,
             nomor_order: order.nomor_order,

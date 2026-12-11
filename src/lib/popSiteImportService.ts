@@ -19,6 +19,7 @@ export interface PopSiteImportRow {
   ip_public?: string;
   ip_private?: string;
   sn_ont?: string;
+  backhaul?: string;
   sid?: string;
   ao?: string;
   nomor_order?: string;
@@ -148,6 +149,8 @@ const HEADER_KEY_MAP: Record<string, keyof PopSiteImportRow> = {
   "sn ont / modem": "sn_ont",
 
   // Parameter Sirkuit Partner
+  backhaul: "backhaul",
+  "backhaul metronexia": "backhaul",
   sid: "sid",
   "circuit id": "sid",
   "circuit id (sid)": "sid",
