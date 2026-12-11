@@ -80,9 +80,17 @@ export const DEFAULT_SERVER_OPTIONS: string[] = [
 ];
 
 /**
- * Standard Metronexia Backhaul Options (awalnya mengikuti daftar Server default, dapat disesuaikan Admin)
+ * Standard Metronexia / Telkom Backhaul Options (awalnya mengikuti daftar Server default, dikelola via menu Backhaul Telkom)
  */
 export const DEFAULT_BACKHAUL_OPTIONS: string[] = [...DEFAULT_SERVER_OPTIONS];
+
+/**
+ * Checks whether the selected infrastructure requires Backhaul Telkom / Metronexia fields.
+ */
+export function isTelkomOrMetronexiaInfra(infrastruktur?: string | null): boolean {
+  const val = (infrastruktur || "").trim().toLowerCase();
+  return val.includes("metronexia") || val.includes("telkom");
+}
 
 /**
  * Parse JSON string array from system_settings or localStorage cleanly while deduplicating empty values.
@@ -335,10 +343,10 @@ export function generateNocCoordinationText(order: {
 • SID Metronexia: ${order.sid || "-"}
 • AO Metronexia : ${order.ao || "-"}
 • No. Order     : ${order.nomor_order || "-"}`;
-  } else if (isTelkom) {
+  } else if (isTelkom || isTelkomOrMetronexiaInfra(order.infrastruktur)) {
     text += `
 
-🏢 *METRO TELKOM INTEGRATION*
+🏢 *METRO TELKOM INTEGRATION*${order.backhaul ? `\n• Backhaul      : ${order.backhaul}` : ""}
 • SID Telkom    : ${order.sid || "-"}
 • AO Telkom     : ${order.ao || "-"}
 • No. Order     : ${order.nomor_order || "-"}`;

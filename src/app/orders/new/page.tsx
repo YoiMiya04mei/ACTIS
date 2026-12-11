@@ -56,13 +56,14 @@ import {
   DEFAULT_BACKHAUL_OPTIONS,
   DEFAULT_INFRASTRUCTURE_OPTIONS,
   DEFAULT_MEDIA_OPTIONS,
-  parseOptionsSettingList,
+  isTelkomOrMetronexiaInfra,
 } from "@/lib/ticketUtils";
 
 export default function NewOrderPage() {
   const router = useRouter();
-  const { currentUser } = useCurrentUser();
+  const { currentUser, hasMenuAccess } = useCurrentUser();
   const isAdmin = currentUser?.role === "admin";
+  const canManageBackhaulMenu = hasMenuAccess("backhaul_telkom");
 
   // Step 1: Main Category (1. POP Site, 2. Enterprise)
   const [kategoriLayanan, setKategoriLayanan] = useState<"POP Site" | "Enterprise">("POP Site");
@@ -320,31 +321,28 @@ export default function NewOrderPage() {
     }
   };
 
-  // Backhaul Options State (khusus METRONEXIA, terpisah dari Server dengan pilihan awal sama & dikelola Admin)
+  // Backhaul Options State (diambil langsung dari sub-menu Backhaul Telkom)
   const [backhaulOptions, setBackhaulOptions] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
 
   useEffect(() => {
     const loadBackhauls = async () => {
       try {
-        const saved = localStorage.getItem("actis_backhaul_options");
-        if (saved !== null) {
-          const parsedLocal = parseOptionsSettingList(saved, DEFAULT_BACKHAUL_OPTIONS);
-          setBackhaulOptions(parsedLocal);
-        }
-
-        const res = await fetch("/api/settings");
+        const res = await fetch("/api/backhaul-telkom", { cache: "no-store" });
         const json = await res.json();
-        if (json.success && json.data?.backhaul_options !== undefined) {
-          const remoteList = parseOptionsSettingList(
-            json.data.backhaul_options,
-            DEFAULT_BACKHAUL_OPTIONS
-          );
+        if (json.success && Array.isArray(json.data?.options)) {
+          const remoteList = (json.data.options as unknown[])
+            .map((x) => (typeof x === "string" ? x.trim() : ""))
+            .filter(Boolean);
           setBackhaulOptions(remoteList);
-          localStorage.setItem("actis_backhaul_options", JSON.stringify(remoteList));
           setBackhaul((prev) => (prev && remoteList.includes(prev) ? prev : remoteList[0] || ""));
           setBackhaulEntDedicated((prev) =>
             prev && remoteList.includes(prev) ? prev : remoteList[0] || ""
           );
+          try {
+            localStorage.setItem("actis_backhaul_options", JSON.stringify(remoteList));
+          } catch {
+            // ignore storage errors
+          }
         }
       } catch (e) {
         console.error("Error loading backhaul options:", e);
@@ -352,44 +350,6 @@ export default function NewOrderPage() {
     };
     loadBackhauls();
   }, []);
-
-  const persistBackhaulOptions = async (updated: string[]) => {
-    setBackhaulOptions(updated);
-    try {
-      localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
-      await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          key: "backhaul_options",
-          value: JSON.stringify(updated),
-          actorRole: currentUser?.role,
-        }),
-      });
-    } catch (err) {
-      console.error("Failed to save backhaul options:", err);
-    }
-  };
-
-  const handleAddNewBackhaul = async (newBackhaul: string) => {
-    if (!isAdmin) return;
-    const trimmed = newBackhaul.trim();
-    if (!trimmed) return;
-    const updated = Array.from(new Set([...backhaulOptions, trimmed]));
-    await persistBackhaulOptions(updated);
-  };
-
-  const handleDeleteBackhaul = async (backhaulToDelete: string) => {
-    if (!isAdmin) return;
-    const updated = backhaulOptions.filter((b) => b !== backhaulToDelete);
-    if (backhaul === backhaulToDelete) {
-      setBackhaul(updated[0] || "");
-    }
-    if (backhaulEntDedicated === backhaulToDelete) {
-      setBackhaulEntDedicated(updated[0] || "");
-    }
-    await persistBackhaulOptions(updated);
-  };
 
   // 1. POP Site Specific State
   const [ipPublic, setIpPublic] = useState("");
@@ -540,9 +500,9 @@ export default function NewOrderPage() {
 
     if (kategoriLayanan === "POP Site") {
       const isTelkom = mediaKoneksi.trim().toLowerCase().includes("telkom");
-      const isMetronexia = infrastruktur.trim().toLowerCase().includes("metronexia");
+      const isMetronexia = isTelkomOrMetronexiaInfra(infrastruktur);
 
-      if (isTelkom) {
+      if (isTelkom && !isMetronexia) {
         if (!sid.trim() || !ao.trim() || !nomorOrder.trim()) {
           setErrorMessage("Untuk media 'Metro Telkom', field SID, AO, dan Nomor Order wajib diisi lengkap.");
           return;
@@ -552,7 +512,7 @@ export default function NewOrderPage() {
       if (isMetronexia) {
         if (!backhaul.trim() || !sid.trim() || !ao.trim() || !nomorOrder.trim()) {
           setErrorMessage(
-            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+            "Untuk infrastruktur 'METRONEXIA / TELKOM', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
           );
           return;
         }
@@ -622,16 +582,16 @@ export default function NewOrderPage() {
         }
 
         const isTelkom = mediaKoneksiLocalLoop.trim().toLowerCase().includes("telkom");
-        const isMetronexia = infrastrukturLocalLoop.trim().toLowerCase().includes("metronexia");
+        const isMetronexia = isTelkomOrMetronexiaInfra(infrastrukturLocalLoop);
 
-        if (isTelkom && (!sid.trim() || !ao.trim() || !nomorOrder.trim())) {
+        if (isTelkom && !isMetronexia && (!sid.trim() || !ao.trim() || !nomorOrder.trim())) {
           setErrorMessage("Untuk media 'Metro Telkom', field SID, AO, dan Nomor Order wajib diisi lengkap.");
           return;
         }
 
         if (isMetronexia && (!backhaul.trim() || !sid.trim() || !ao.trim() || !nomorOrder.trim())) {
           setErrorMessage(
-            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+            "Untuk infrastruktur 'METRONEXIA / TELKOM', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
           );
           return;
         }
@@ -754,9 +714,9 @@ export default function NewOrderPage() {
         }
 
         const isTelkom = mediaKoneksiEntDedicated.trim().toLowerCase().includes("telkom");
-        const isMetronexia = infrastrukturEntDedicated.trim().toLowerCase().includes("metronexia");
+        const isMetronexia = isTelkomOrMetronexiaInfra(infrastrukturEntDedicated);
 
-        if (isTelkom && (!sidEntDedicated.trim() || !aoEntDedicated.trim() || !nomorOrderEntDedicated.trim())) {
+        if (isTelkom && !isMetronexia && (!sidEntDedicated.trim() || !aoEntDedicated.trim() || !nomorOrderEntDedicated.trim())) {
           setErrorMessage("Untuk media 'Metro Telkom', field SID, AO, dan Nomor Order wajib diisi lengkap.");
           return;
         }
@@ -769,7 +729,7 @@ export default function NewOrderPage() {
             !nomorOrderEntDedicated.trim())
         ) {
           setErrorMessage(
-            "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
+            "Untuk infrastruktur 'METRONEXIA / TELKOM', field Backhaul, SID, AO, dan No. Order wajib diisi lengkap."
           );
           return;
         }
@@ -1343,16 +1303,20 @@ export default function NewOrderPage() {
               </div>
             </div>
 
-            {/* Section 3: Conditional METRONEXIA */}
-            {infrastruktur.trim().toLowerCase().includes("metronexia") && (
+            {/* Section 3: Conditional METRONEXIA / TELKOM */}
+            {isTelkomOrMetronexiaInfra(infrastruktur) && (
               <MetronexiaConfigSection
                 accent="indigo"
+                infraLabel={
+                  infrastruktur.trim().toLowerCase().includes("telkom") &&
+                  !infrastruktur.trim().toLowerCase().includes("metronexia")
+                    ? "TELKOM"
+                    : "METRONEXIA"
+                }
                 backhaul={backhaul}
                 onBackhaulChange={setBackhaul}
                 backhaulOptions={backhaulOptions}
-                isAdmin={isAdmin}
-                onCreateBackhaul={handleAddNewBackhaul}
-                onDeleteBackhaul={handleDeleteBackhaul}
+                canManageBackhaulMenu={canManageBackhaulMenu}
                 sid={sid}
                 onSidChange={setSid}
                 ao={ao}
@@ -1363,7 +1327,7 @@ export default function NewOrderPage() {
             )}
 
             {/* Section 4: Conditional Metro Telkom */}
-            {!infrastruktur.trim().toLowerCase().includes("metronexia") && mediaKoneksi.trim().toLowerCase().includes("telkom") && (
+            {!isTelkomOrMetronexiaInfra(infrastruktur) && mediaKoneksi.trim().toLowerCase().includes("telkom") && (
               <div className="bg-amber-50/70 border border-amber-300/80 rounded-2xl p-6 space-y-4 animate-fadeIn">
                 <div className="flex items-center space-x-2 text-amber-900 font-bold">
                   <Radio className="w-5 h-5 text-amber-600" />
@@ -1734,16 +1698,20 @@ export default function NewOrderPage() {
                 </div>
               </div>
 
-              {/* Conditional METRONEXIA for LocalLoop */}
-              {infrastrukturLocalLoop.trim().toLowerCase().includes("metronexia") && (
+              {/* Conditional METRONEXIA / TELKOM for LocalLoop */}
+              {isTelkomOrMetronexiaInfra(infrastrukturLocalLoop) && (
                 <MetronexiaConfigSection
                   accent="emerald"
+                  infraLabel={
+                    infrastrukturLocalLoop.trim().toLowerCase().includes("telkom") &&
+                    !infrastrukturLocalLoop.trim().toLowerCase().includes("metronexia")
+                      ? "TELKOM"
+                      : "METRONEXIA"
+                  }
                   backhaul={backhaul}
                   onBackhaulChange={setBackhaul}
                   backhaulOptions={backhaulOptions}
-                  isAdmin={isAdmin}
-                  onCreateBackhaul={handleAddNewBackhaul}
-                  onDeleteBackhaul={handleDeleteBackhaul}
+                  canManageBackhaulMenu={canManageBackhaulMenu}
                   sid={sid}
                   onSidChange={setSid}
                   ao={ao}
@@ -1754,7 +1722,7 @@ export default function NewOrderPage() {
               )}
 
               {/* Conditional Metro Telkom for LocalLoop */}
-              {!infrastrukturLocalLoop.trim().toLowerCase().includes("metronexia") && mediaKoneksiLocalLoop.trim().toLowerCase().includes("telkom") && (
+              {!isTelkomOrMetronexiaInfra(infrastrukturLocalLoop) && mediaKoneksiLocalLoop.trim().toLowerCase().includes("telkom") && (
                 <div className="bg-amber-50/70 border border-amber-300 rounded-2xl p-5 space-y-3 mt-4 animate-fadeIn">
                   <span className="text-xs font-bold uppercase text-amber-900 block">
                     Khusus Metro Telkom (Wajib Diisi):
@@ -2900,16 +2868,20 @@ export default function NewOrderPage() {
                 </div>
               </div>
 
-              {/* Conditional METRONEXIA */}
-              {infrastrukturEntDedicated.trim().toLowerCase().includes("metronexia") && (
+              {/* Conditional METRONEXIA / TELKOM */}
+              {isTelkomOrMetronexiaInfra(infrastrukturEntDedicated) && (
                 <MetronexiaConfigSection
                   accent="indigo"
+                  infraLabel={
+                    infrastrukturEntDedicated.trim().toLowerCase().includes("telkom") &&
+                    !infrastrukturEntDedicated.trim().toLowerCase().includes("metronexia")
+                      ? "TELKOM"
+                      : "METRONEXIA"
+                  }
                   backhaul={backhaulEntDedicated}
                   onBackhaulChange={setBackhaulEntDedicated}
                   backhaulOptions={backhaulOptions}
-                  isAdmin={isAdmin}
-                  onCreateBackhaul={handleAddNewBackhaul}
-                  onDeleteBackhaul={handleDeleteBackhaul}
+                  canManageBackhaulMenu={canManageBackhaulMenu}
                   sid={sidEntDedicated}
                   onSidChange={setSidEntDedicated}
                   ao={aoEntDedicated}
@@ -2920,7 +2892,7 @@ export default function NewOrderPage() {
               )}
 
               {/* Conditional Metro Telkom */}
-              {!infrastrukturEntDedicated.trim().toLowerCase().includes("metronexia") && mediaKoneksiEntDedicated.trim().toLowerCase().includes("telkom") && (
+              {!isTelkomOrMetronexiaInfra(infrastrukturEntDedicated) && mediaKoneksiEntDedicated.trim().toLowerCase().includes("telkom") && (
                 <div className="bg-amber-50/70 border border-amber-300/80 rounded-2xl p-6 space-y-4 animate-fadeIn">
                   <div className="flex items-center space-x-2 text-amber-900 font-bold">
                     <Radio className="w-5 h-5 text-amber-600" />

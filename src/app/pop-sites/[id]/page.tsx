@@ -15,7 +15,7 @@ import {
   DEDICATED_SERVICE_OPTIONS,
   DEFAULT_SERVER_OPTIONS,
   DEFAULT_BACKHAUL_OPTIONS,
-  parseOptionsSettingList,
+  isTelkomOrMetronexiaInfra,
   getUpgradeOptions,
   getDowngradeOptions,
   parseBandwidthToMbps,
@@ -188,7 +188,7 @@ export default function PopSiteDetailPage({
 }) {
   const router = useRouter();
   const { id } = use(params);
-  const { currentUser } = useCurrentUser();
+  const { currentUser, hasMenuAccess } = useCurrentUser();
   const { alert: alertDialog } = useDialog();
 
   const [site, setSite] = useState<PopSiteDetail | null>(null);
@@ -299,26 +299,23 @@ export default function PopSiteDetailPage({
               merged = Array.from(new Set([...merged, ...parsed.filter((x) => typeof x === "string" && x.trim())]));
             }
           }
-          if (data.success && data.data?.backhaul_options !== undefined) {
-            const parsedBackhaul = parseOptionsSettingList(
-              data.data.backhaul_options,
-              DEFAULT_BACKHAUL_OPTIONS
-            );
-            setBackhaulOptions(parsedBackhaul);
-            localStorage.setItem("actis_backhaul_options", JSON.stringify(parsedBackhaul));
-          } else {
-            const savedBackhaul = localStorage.getItem("actis_backhaul_options");
-            if (savedBackhaul !== null) {
-              setBackhaulOptions(
-                parseOptionsSettingList(savedBackhaul, DEFAULT_BACKHAUL_OPTIONS)
-              );
-            }
-          }
         }
       } catch {
         // fallback to defaults
       }
       setServerOptions(merged);
+
+      try {
+        const bhRes = await fetch("/api/backhaul-telkom", { cache: "no-store" });
+        if (bhRes.ok) {
+          const bhData = await bhRes.json();
+          if (bhData.success && Array.isArray(bhData.data?.options)) {
+            setBackhaulOptions(bhData.data.options);
+          }
+        }
+      } catch {
+        // fallback to defaults
+      }
     };
     loadServerOptions();
   }, []);
@@ -1094,9 +1091,9 @@ export default function PopSiteDetailPage({
                 </div>
 
                 <div className="grid grid-cols-1 gap-1.5 font-mono">
-                  {(isMetronexia || site.backhaul) && (
+                  {(isMetronexia || isTelkomOrMetronexiaInfra(site.infrastruktur) || site.backhaul) && (
                     <div className="flex items-center justify-between bg-white/80 dark:bg-slate-900/60 px-3 py-2 rounded-lg border border-slate-200/70 dark:border-slate-800">
-                      <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400 font-medium">Backhaul (Metronexia):</span>
+                      <span className="font-sans text-[11px] text-slate-500 dark:text-slate-400 font-medium">Backhaul:</span>
                       <span className="font-bold text-indigo-700 dark:text-indigo-300">{site.backhaul || "-"}</span>
                     </div>
                   )}
@@ -2013,55 +2010,35 @@ export default function PopSiteDetailPage({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(editForm.infrastruktur.toLowerCase().includes("metronexia") ||
+                  {(isTelkomOrMetronexiaInfra(editForm.infrastruktur) ||
                     Boolean(editForm.backhaul)) && (
                     <div className="sm:col-span-2">
                       <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                        Backhaul (Khusus Metronexia)
+                        Backhaul (Telkom / Metronexia)
                       </label>
                       <SearchableSelect
                         value={editForm.backhaul}
                         onChange={(val) => setEditForm({ ...editForm, backhaul: val })}
                         options={backhaulOptions}
-                        placeholder="Pilih atau cari backhaul Metronexia..."
+                        placeholder="Pilih atau cari backhaul Telkom..."
                         icon={<Server className="w-4 h-4 text-indigo-600 shrink-0" />}
-                        allowCreate={currentUser?.role === "admin"}
-                        onCreateOption={async (newVal) => {
-                          if (currentUser?.role !== "admin") return;
-                          const trimmed = newVal.trim();
-                          if (!trimmed) return;
-                          const updated = Array.from(new Set([...backhaulOptions, trimmed]));
-                          setBackhaulOptions(updated);
-                          localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
-                          await fetch("/api/settings", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              key: "backhaul_options",
-                              value: JSON.stringify(updated),
-                            }),
-                          }).catch(() => {});
-                        }}
-                        createLabel="Tambah pilihan backhaul baru"
-                        allowDelete={currentUser?.role === "admin"}
-                        onDeleteOption={async (delVal) => {
-                          if (currentUser?.role !== "admin") return;
-                          const updated = backhaulOptions.filter((b) => b !== delVal);
-                          setBackhaulOptions(updated);
-                          if (editForm.backhaul === delVal) {
-                            setEditForm((prev) => ({ ...prev, backhaul: "" }));
-                          }
-                          localStorage.setItem("actis_backhaul_options", JSON.stringify(updated));
-                          await fetch("/api/settings", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              key: "backhaul_options",
-                              value: JSON.stringify(updated),
-                            }),
-                          }).catch(() => {});
-                        }}
+                        allowCreate={false}
+                        allowDelete={false}
                       />
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Pilihan diambil dari sub-menu <strong>Backhaul Telkom</strong>.
+                        {hasMenuAccess("backhaul_telkom") && (
+                          <>
+                            {" "}
+                            <Link
+                              href="/backhaul-telkom"
+                              className="text-indigo-600 font-bold underline"
+                            >
+                              Kelola daftar Backhaul &rarr;
+                            </Link>
+                          </>
+                        )}
+                      </p>
                     </div>
                   )}
 

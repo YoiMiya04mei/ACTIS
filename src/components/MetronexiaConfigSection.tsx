@@ -1,17 +1,17 @@
 "use client";
 
 import React from "react";
-import { Network, Server } from "lucide-react";
+import Link from "next/link";
+import { ExternalLink, Network, Server } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
 
 interface MetronexiaConfigSectionProps {
   accent?: "indigo" | "emerald";
+  infraLabel?: string;
   backhaul: string;
   onBackhaulChange: (val: string) => void;
   backhaulOptions: string[];
-  isAdmin: boolean;
-  onCreateBackhaul?: (val: string) => void;
-  onDeleteBackhaul?: (val: string) => void;
+  canManageBackhaulMenu?: boolean;
   sid: string;
   onSidChange: (val: string) => void;
   ao: string;
@@ -21,16 +21,16 @@ interface MetronexiaConfigSectionProps {
 }
 
 /**
- * Reusable conditional form block for METRONEXIA infrastructure fields (Backhaul, SID, AO, No. Order).
+ * Reusable conditional form block for METRONEXIA / TELKOM infrastructure fields (Backhaul, SID, AO, No. Order).
+ * Pilihan Backhaul sepenuhnya diambil dari sub-menu Backhaul Telkom (/backhaul-telkom).
  */
 export function MetronexiaConfigSection({
   accent = "indigo",
+  infraLabel = "METRONEXIA",
   backhaul,
   onBackhaulChange,
   backhaulOptions,
-  isAdmin,
-  onCreateBackhaul,
-  onDeleteBackhaul,
+  canManageBackhaulMenu = false,
   sid,
   onSidChange,
   ao,
@@ -51,12 +51,13 @@ export function MetronexiaConfigSection({
     ? "w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
     : "w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none";
   const noteClass = isEmerald ? "text-[11px] text-emerald-700" : "text-[11px] text-indigo-700";
+  const cleanLabel = infraLabel.trim() || "METRONEXIA";
 
   return (
     <div className={`${boxClass} border rounded-2xl p-6 space-y-4 animate-fadeIn`}>
       <div className={`flex items-center space-x-2 ${titleClass} font-bold`}>
         <Network className={iconClass} />
-        <h3 className="text-sm">Konfigurasi Khusus Infrastruktur METRONEXIA</h3>
+        <h3 className="text-sm">Konfigurasi Khusus Infrastruktur {cleanLabel}</h3>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -73,7 +74,11 @@ export function MetronexiaConfigSection({
             value={backhaul}
             onChange={onBackhaulChange}
             options={backhaulOptions}
-            placeholder="Pilih atau cari backhaul..."
+            placeholder={
+              backhaulOptions.length === 0
+                ? "Belum ada pilihan Backhaul Telkom..."
+                : "Pilih atau cari backhaul..."
+            }
             required
             icon={
               <Server
@@ -82,30 +87,28 @@ export function MetronexiaConfigSection({
                 }`}
               />
             }
-            allowCreate={isAdmin}
-            onCreateOption={isAdmin ? onCreateBackhaul : undefined}
-            createLabel="Tambah pilihan backhaul baru"
-            allowDelete={isAdmin}
-            onDeleteOption={isAdmin ? onDeleteBackhaul : undefined}
+            allowCreate={false}
+            allowDelete={false}
           />
-          {isAdmin ? (
-            <p
-              className={`text-[10px] font-semibold mt-1 ${
-                isEmerald ? "text-emerald-700" : "text-indigo-600"
-              }`}
-            >
-              Mode Administrator: Ketik untuk mencari, menambah (+), atau menghapus (ikon tempat sampah) backhaul.
-            </p>
-          ) : (
-            <p className="text-[10px] text-slate-500 mt-1">
-              Ketik untuk mencari backhaul. (Penambahan &amp; penghapusan khusus Administrator).
-            </p>
-          )}
+          <p className="text-[10px] text-slate-500 mt-1 flex flex-wrap items-center gap-1">
+            <span>Pilihan diambil dari sub-menu Backhaul Telkom.</span>
+            {canManageBackhaulMenu && (
+              <Link
+                href="/backhaul-telkom"
+                className={`inline-flex items-center gap-0.5 font-bold underline ${
+                  isEmerald ? "text-emerald-700" : "text-indigo-600"
+                }`}
+              >
+                <span>Kelola Pilihan</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </Link>
+            )}
+          </p>
         </div>
 
         <div>
           <label className={labelClass}>
-            SID (khusus Metronexia) <span className="text-rose-500">*</span>
+            SID (khusus {cleanLabel}) <span className="text-rose-500">*</span>
           </label>
           <input
             type="text"
@@ -119,7 +122,7 @@ export function MetronexiaConfigSection({
 
         <div>
           <label className={labelClass}>
-            AO (khusus Metronexia) <span className="text-rose-500">*</span>
+            AO (khusus {cleanLabel}) <span className="text-rose-500">*</span>
           </label>
           <input
             type="text"
@@ -133,7 +136,7 @@ export function MetronexiaConfigSection({
 
         <div>
           <label className={labelClass}>
-            No. Order (Khusus Metronexia) <span className="text-rose-500">*</span>
+            No. Order (Khusus {cleanLabel}) <span className="text-rose-500">*</span>
           </label>
           <input
             type="text"
@@ -147,7 +150,7 @@ export function MetronexiaConfigSection({
       </div>
 
       <p className={noteClass}>
-        Data Backhaul, SID, AO, dan No. Order khusus Metronexia wajib diisi untuk koordinasi aktivasi link &amp; cross-connect antar NOC.
+        Data Backhaul, SID, AO, dan No. Order khusus {cleanLabel} wajib diisi untuk koordinasi aktivasi link &amp; cross-connect antar NOC. Addition/hapus pilihan Backhaul dikelola melalui menu <strong>Backhaul Telkom</strong>.
       </p>
     </div>
   );

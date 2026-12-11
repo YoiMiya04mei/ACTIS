@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.63",
+      "date": "2026-12-11T17:07:43+07:00",
+      "title": "Sub-Menu Backhaul Telkom di Bawah ICMP Ping Monitor",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan sub-menu Backhaul Telkom (/backhaul-telkom) di Sidebar Layanan & Inventaris tepat di bawah ICMP Ping Monitor beserta hak akses RBAC"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan halaman manajemen & API /api/backhaul-telkom untuk tambah, ubah nama, muat default, hapus pilihan Backhaul serta monitoring jumlah site dan tiket terkait"
+        },
+        {
+          "type": "improve",
+          "text": "Sinkronkan seluruh pilihan kolom Backhaul pada form Order (infrastruktur METRONEXIA & TELKOM) dan Edit Detail POP Site/Enterprise agar mengambil langsung dari menu Backhaul Telkom tanpa tambah/hapus inline"
+        }
+      ]
+    },
+    {
       "version": "1.2.62",
       "date": "2026-12-11T16:03:08+07:00",
       "title": "Kolom Pilihan Backhaul Khusus Infrastruktur Metronexia",

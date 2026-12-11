@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { generateTicketNumber } from "@/lib/ticketUtils";
+import { generateTicketNumber, isTelkomOrMetronexiaInfra } from "@/lib/ticketUtils";
 import { buildPayloadForOrder, dispatchSheetsSync } from "@/lib/sheetsSync";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import {
@@ -325,7 +325,7 @@ export async function POST(request: NextRequest) {
 
     // Conditional rule for Metro Telkom & Metronexia
     const isTelkom = media_koneksi && media_koneksi.trim().toLowerCase().includes("telkom");
-    const isMetronexia = infrastruktur && infrastruktur.trim().toLowerCase().includes("metronexia");
+    const isMetronexia = isTelkomOrMetronexiaInfra(infrastruktur);
     let finalBackhaul = null;
     let finalSid = null;
     let finalAo = null;
@@ -336,7 +336,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            error: "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi.",
+            error: "Untuk infrastruktur 'METRONEXIA / TELKOM', field Backhaul, SID, AO, dan No. Order wajib diisi.",
           },
           { status: 400 }
         );
@@ -346,7 +346,7 @@ export async function POST(request: NextRequest) {
           {
             success: false,
             error: isMetronexia
-              ? "Untuk infrastruktur 'METRONEXIA', field Backhaul, SID, AO, dan No. Order wajib diisi."
+              ? "Untuk infrastruktur 'METRONEXIA / TELKOM', field Backhaul, SID, AO, dan No. Order wajib diisi."
               : "Untuk media 'Metro Telkom', field SID, AO, dan Nomor Order wajib diisi.",
           },
           { status: 400 }

@@ -18,6 +18,7 @@ export type MenuAccessKey =
   | "ipam_private"
   | "vlan"
   | "monitoring"
+  | "backhaul_telkom"
   | "dcim_racks"
   | "dcim_otbs"
   | "inv_dashboard"
@@ -140,6 +141,7 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
       { key: "ipam_private", label: "Prefix IP Private", href: "/ipam-private" },
       { key: "vlan", label: "VLAN Management", href: "/vlan" },
       { key: "monitoring", label: "ICMP Ping Monitor", href: "/monitoring" },
+      { key: "backhaul_telkom", label: "Backhaul Telkom", href: "/backhaul-telkom" },
       { key: "dcim_racks", label: "Database Rack 3D", href: "/dcim/racks" },
       { key: "dcim_otbs", label: "Database OTB 3D", href: "/dcim/otbs" },
     ],
@@ -306,6 +308,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
     "ipam_private",
     "vlan",
     "monitoring",
+    "backhaul_telkom",
     "dcim_racks",
     "dcim_otbs",
     "inv_dashboard",
@@ -556,6 +559,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
   if (clean === "/ipam" || clean.startsWith("/ipam/")) return "ipam";
   if (clean.startsWith("/vlan")) return "vlan";
   if (clean.startsWith("/monitoring")) return "monitoring";
+  if (clean.startsWith("/backhaul-telkom")) return "backhaul_telkom";
   if (clean.startsWith("/dcim/racks")) return "dcim_racks";
   if (clean.startsWith("/dcim/otbs")) return "dcim_otbs";
 

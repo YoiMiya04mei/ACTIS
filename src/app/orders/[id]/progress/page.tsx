@@ -402,7 +402,10 @@ export default function NocWorkspacePage({
   }
 
   const isTelkom = order.media_koneksi?.toLowerCase().includes("telkom");
-  const isMetronexia = order.infrastruktur?.toLowerCase().includes("metronexia") || order.media_koneksi?.toLowerCase().includes("metronexia");
+  const isMetronexia =
+    order.infrastruktur?.toLowerCase().includes("metronexia") ||
+    order.infrastruktur?.toLowerCase().includes("telkom") ||
+    order.media_koneksi?.toLowerCase().includes("metronexia");
   const hasTestResults = order.test_results.length > 0;
   const isAlreadyCompleted = order.status === "Completed";
   const isCancelled = order.status === "Cancelled";
@@ -867,12 +870,17 @@ export default function NocWorkspacePage({
               </div>
             )}
 
-            {/* Conditional Metronexia Specs */}
+            {/* Conditional Metronexia / Telkom Infra Specs */}
             {isMetronexia && (order.backhaul || order.sid) && (
               <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/90 space-y-2 text-xs">
                 <div className="flex items-center space-x-1.5 text-indigo-900 font-bold">
                   <Network className="w-3.5 h-3.5 text-indigo-700" />
-                  <span>Metronexia Circuit Data</span>
+                  <span>
+                    {order.infrastruktur?.toLowerCase().includes("telkom") &&
+                    !order.infrastruktur?.toLowerCase().includes("metronexia")
+                      ? "Telkom Backhaul & Circuit Data"
+                      : "Metronexia Circuit Data"}
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 gap-1 text-indigo-950 font-mono">
                   <p><span className="text-indigo-800 font-sans">Backhaul:</span> <span className="font-bold">{order.backhaul || "-"}</span></p>
