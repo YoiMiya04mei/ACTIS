@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.67",
+      "date": "2026-12-12T11:21:48+07:00",
+      "title": "Pemilihan Dropdown & Section Partner Bersyarat pada Edit Data Sirkuit",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Ganti input Infrastruktur, Media Koneksi Transmisi, dan Server / BRAS Aggregator pada Edit Data POP Site & Enterprise menjadi dropdown pencarian (SearchableSelect) sinkron dengan form Aktivasi (useCircuitOptions)"
+        },
+        {
+          "type": "improve",
+          "text": "Tampilkan Section 3 Parameter Sirkuit Partner (MetronexiaConfigSection / Metro Telkom) secara bersyarat hanya saat Infrastruktur METRONEXIA/TELKOM atau Media Telkom dipilih"
+        }
+      ]
+    },
+    {
       "version": "1.2.66",
       "date": "2026-12-12T10:23:32+07:00",
       "title": "Pembaruan Template Import POP Site dengan Data Eksisting",

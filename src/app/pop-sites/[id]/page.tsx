@@ -8,13 +8,16 @@ import { useDialog } from "@/context/DialogContext";
 import { StatusBadge } from "@/components/StatusBadge";
 import { LightboxModal } from "@/components/LightboxModal";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import {
+  CircuitSelectorFields,
+  ConditionalPartnerCircuitSection,
+} from "@/components/CircuitEditSection";
 import { IcmpMonitorWidget } from "@/components/IcmpMonitorWidget";
 import { VlanAvailabilityHint } from "@/components/VlanAvailabilityHint";
+import { useCircuitOptions } from "@/hooks/useCircuitOptions";
 import {
   generateNocCoordinationText,
   DEDICATED_SERVICE_OPTIONS,
-  DEFAULT_SERVER_OPTIONS,
-  DEFAULT_BACKHAUL_OPTIONS,
   isTelkomOrMetronexiaInfra,
   getUpgradeOptions,
   getDowngradeOptions,
@@ -169,18 +172,6 @@ interface PopSiteDetail {
   data_change_logs?: DataChangeLogItem[];
 }
 
-const DEFAULT_INFRASTRUCTURE_OPTIONS = [
-  "JDP",
-  "MITRA (jemput)",
-  "METRO E LINTAS ARTHA",
-  "METRO E ION (HSP)",
-  "METRO E IFORTE",
-  "METRONEXIA",
-  "FIBERSTAR",
-];
-
-const DEFAULT_MEDIA_OPTIONS = ["SFP", "ONT", "RJ45", "Metro Telkom", "Radio Ubiquiti"];
-
 export default function PopSiteDetailPage({
   params,
 }: {
@@ -189,13 +180,26 @@ export default function PopSiteDetailPage({
   const router = useRouter();
   const { id } = use(params);
   const { currentUser, hasMenuAccess } = useCurrentUser();
+  const isAdmin = currentUser?.role === "admin";
   const { alert: alertDialog } = useDialog();
 
   const [site, setSite] = useState<PopSiteDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [serverOptions, setServerOptions] = useState<string[]>(DEFAULT_SERVER_OPTIONS);
-  const [backhaulOptions, setBackhaulOptions] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
+  const {
+    serverOptions,
+    infrastructureOptions,
+    mediaOptions,
+    backhaulOptions,
+    backhaulCapacityMap,
+    globalBackhaulAlert,
+    addServerOption,
+    deleteServerOption,
+    addInfrastructureOption,
+    deleteInfrastructureOption,
+    addMediaOption,
+    deleteMediaOption,
+  } = useCircuitOptions(isAdmin);
 
   // History classification tab on the right
   const [historyTab, setHistoryTab] = useState("Semua");
@@ -274,51 +278,6 @@ export default function PopSiteDetailPage({
   useEffect(() => {
     fetchSiteDetail();
   }, [fetchSiteDetail]);
-
-  useEffect(() => {
-    const loadServerOptions = async () => {
-      let merged = [...DEFAULT_SERVER_OPTIONS];
-      try {
-        const saved = localStorage.getItem("actis_server_options");
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            merged = Array.from(new Set([...merged, ...parsed.filter((x) => typeof x === "string" && x.trim())]));
-          }
-        }
-      } catch {
-        // ignore localStorage errors
-      }
-      try {
-        const res = await fetch("/api/settings");
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.data?.server_options) {
-            const parsed = JSON.parse(data.data.server_options);
-            if (Array.isArray(parsed)) {
-              merged = Array.from(new Set([...merged, ...parsed.filter((x) => typeof x === "string" && x.trim())]));
-            }
-          }
-        }
-      } catch {
-        // fallback to defaults
-      }
-      setServerOptions(merged);
-
-      try {
-        const bhRes = await fetch("/api/backhaul-telkom", { cache: "no-store" });
-        if (bhRes.ok) {
-          const bhData = await bhRes.json();
-          if (bhData.success && Array.isArray(bhData.data?.options)) {
-            setBackhaulOptions(bhData.data.options);
-          }
-        }
-      } catch {
-        // fallback to defaults
-      }
-    };
-    loadServerOptions();
-  }, []);
 
   const handleDeleteSite = async () => {
     if (!site) return;
@@ -565,6 +524,11 @@ export default function PopSiteDetailPage({
     setEditError(null);
 
     try {
+      const isMetronexia = isTelkomOrMetronexiaInfra(editForm.infrastruktur);
+      const isTelkomMedia =
+        !isMetronexia && editForm.media_koneksi.trim().toLowerCase().includes("telkom");
+      const keepPartnerCircuit = isMetronexia || isTelkomMedia;
+
       const res = await fetch(`/api/pop-sites/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -582,10 +546,10 @@ export default function PopSiteDetailPage({
           ip_private: editForm.ip_private.trim() || null,
           server: editForm.server.trim() || null,
           sn_ont: editForm.sn_ont.trim() || null,
-          backhaul: editForm.backhaul.trim() || null,
-          sid: editForm.sid.trim() || null,
-          ao: editForm.ao.trim() || null,
-          nomor_order: editForm.nomor_order.trim() || null,
+          backhaul: isMetronexia ? editForm.backhaul.trim() || null : null,
+          sid: keepPartnerCircuit ? editForm.sid.trim() || null : null,
+          ao: keepPartnerCircuit ? editForm.ao.trim() || null : null,
+          nomor_order: keepPartnerCircuit ? editForm.nomor_order.trim() || null : null,
           catatan: editForm.catatan.trim() || "Perubahan Data Administrasi & Sirkuit",
         }),
       });
@@ -1902,62 +1866,30 @@ export default function PopSiteDetailPage({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Infrastruktur
-                    </label>
-                    <input
-                      type="text"
-                      list="infrastruktur-list"
-                      value={editForm.infrastruktur}
-                      onChange={(e) => setEditForm({ ...editForm, infrastruktur: e.target.value })}
-                      placeholder="Pilih atau ketik infrastruktur..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 outline-none"
+                    <CircuitSelectorFields
+                      infrastruktur={editForm.infrastruktur}
+                      onInfrastrukturChange={(val) =>
+                        setEditForm((prev) => ({ ...prev, infrastruktur: val }))
+                      }
+                      infrastructureOptions={infrastructureOptions}
+                      onAddInfrastructure={addInfrastructureOption}
+                      onDeleteInfrastructure={deleteInfrastructureOption}
+                      mediaKoneksi={editForm.media_koneksi}
+                      onMediaKoneksiChange={(val) =>
+                        setEditForm((prev) => ({ ...prev, media_koneksi: val }))
+                      }
+                      mediaOptions={mediaOptions}
+                      onAddMedia={addMediaOption}
+                      onDeleteMedia={deleteMediaOption}
+                      server={editForm.server}
+                      onServerChange={(val) =>
+                        setEditForm((prev) => ({ ...prev, server: val }))
+                      }
+                      serverOptions={serverOptions}
+                      onAddServer={addServerOption}
+                      onDeleteServer={deleteServerOption}
+                      isAdmin={isAdmin}
                     />
-                    <datalist id="infrastruktur-list">
-                      {DEFAULT_INFRASTRUCTURE_OPTIONS.map((item) => (
-                        <option key={item} value={item} />
-                      ))}
-                    </datalist>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Media Koneksi Transmisi
-                    </label>
-                    <input
-                      type="text"
-                      list="media-list"
-                      value={editForm.media_koneksi}
-                      onChange={(e) => setEditForm({ ...editForm, media_koneksi: e.target.value })}
-                      placeholder="Pilih atau ketik media (SFP, ONT, RJ45)..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                    <datalist id="media-list">
-                      {DEFAULT_MEDIA_OPTIONS.map((item) => (
-                        <option key={item} value={item} />
-                      ))}
-                    </datalist>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Server / BRAS Aggregator
-                    </label>
-                    <input
-                      type="text"
-                      list="server-list"
-                      value={editForm.server}
-                      onChange={(e) => setEditForm({ ...editForm, server: e.target.value })}
-                      placeholder="Pilih atau ketik nama server / BRAS..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                    <datalist id="server-list">
-                      {serverOptions.map((item) => (
-                        <option key={item} value={item} />
-                      ))}
-                    </datalist>
-                  </div>
 
                   <div>
                     <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
@@ -2000,88 +1932,28 @@ export default function PopSiteDetailPage({
                 </div>
               </div>
 
-              {/* Group 3: Parameter Sirkuit Provider */}
-              <div className="space-y-3">
-                <div className="flex items-center space-x-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <Radio className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <h4 className="font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 text-[11px]">
-                    3. Parameter Sirkuit Partner / Provider (Opsional)
-                  </h4>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(isTelkomOrMetronexiaInfra(editForm.infrastruktur) ||
-                    Boolean(editForm.backhaul)) && (
-                    <div className="sm:col-span-2">
-                      <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                        Backhaul (Telkom / Metronexia)
-                      </label>
-                      <SearchableSelect
-                        value={editForm.backhaul}
-                        onChange={(val) => setEditForm({ ...editForm, backhaul: val })}
-                        options={backhaulOptions}
-                        placeholder="Pilih atau cari backhaul Telkom..."
-                        icon={<Server className="w-4 h-4 text-indigo-600 shrink-0" />}
-                        allowCreate={false}
-                        allowDelete={false}
-                      />
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        Pilihan diambil dari sub-menu <strong>Backhaul Telkom</strong>.
-                        {hasMenuAccess("backhaul_telkom") && (
-                          <>
-                            {" "}
-                            <Link
-                              href="/backhaul-telkom"
-                              className="text-indigo-600 font-bold underline"
-                            >
-                              Kelola daftar Backhaul &rarr;
-                            </Link>
-                          </>
-                        )}
-                      </p>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Circuit ID (SID)
-                    </label>
-                    <input
-                      type="text"
-                      value={editForm.sid}
-                      onChange={(e) => setEditForm({ ...editForm, sid: e.target.value })}
-                      placeholder="TELKOM-METRO-9812"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Account Order (AO)
-                    </label>
-                    <input
-                      type="text"
-                      value={editForm.ao}
-                      onChange={(e) => setEditForm({ ...editForm, ao: e.target.value })}
-                      placeholder="AO-2026-JKT-8821"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">
-                      Nomor Order Provider
-                    </label>
-                    <input
-                      type="text"
-                      value={editForm.nomor_order}
-                      onChange={(e) => setEditForm({ ...editForm, nomor_order: e.target.value })}
-                      placeholder="ORD-TLK-771290"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
+              {/* Group 3: Conditional Parameter Sirkuit Partner / Provider (METRONEXIA / TELKOM) */}
+              <ConditionalPartnerCircuitSection
+                accent="emerald"
+                infrastruktur={editForm.infrastruktur}
+                mediaKoneksi={editForm.media_koneksi}
+                backhaul={editForm.backhaul}
+                onBackhaulChange={(val) =>
+                  setEditForm((prev) => ({ ...prev, backhaul: val }))
+                }
+                backhaulOptions={backhaulOptions}
+                backhaulCapacityMap={backhaulCapacityMap}
+                globalBackhaulAlert={globalBackhaulAlert}
+                canManageBackhaulMenu={hasMenuAccess("backhaul_telkom")}
+                sid={editForm.sid}
+                onSidChange={(val) => setEditForm((prev) => ({ ...prev, sid: val }))}
+                ao={editForm.ao}
+                onAoChange={(val) => setEditForm((prev) => ({ ...prev, ao: val }))}
+                nomorOrder={editForm.nomor_order}
+                onNomorOrderChange={(val) =>
+                  setEditForm((prev) => ({ ...prev, nomor_order: val }))
+                }
+              />
 
               {/* Group 4: Alasan & Catatan Perubahan (Audit Log) */}
               <div className="space-y-2 p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/60">

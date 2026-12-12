@@ -16,8 +16,10 @@ export interface BackhaulOptionCapacityStatus {
 }
 
 interface MetronexiaConfigSectionProps {
-  accent?: "indigo" | "emerald";
+  accent?: "indigo" | "emerald" | "purple";
   infraLabel?: string;
+  compact?: boolean;
+  requiredFields?: boolean;
   backhaul: string;
   onBackhaulChange: (val: string) => void;
   backhaulOptions: string[];
@@ -45,6 +47,8 @@ interface MetronexiaConfigSectionProps {
 export function MetronexiaConfigSection({
   accent = "indigo",
   infraLabel = "METRONEXIA",
+  compact = false,
+  requiredFields = true,
   backhaul,
   onBackhaulChange,
   backhaulOptions,
@@ -59,18 +63,37 @@ export function MetronexiaConfigSection({
   onNomorOrderChange,
 }: MetronexiaConfigSectionProps) {
   const isEmerald = accent === "emerald";
+  const isPurple = accent === "purple";
   const boxClass = isEmerald
-    ? "bg-emerald-50/70 border-emerald-300/80"
-    : "bg-indigo-50/70 border-indigo-300/80";
-  const titleClass = isEmerald ? "text-emerald-950" : "text-indigo-950";
-  const iconClass = isEmerald ? "w-5 h-5 text-emerald-600" : "w-5 h-5 text-indigo-600";
+    ? "bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-300/80 dark:border-emerald-800/70"
+    : isPurple
+    ? "bg-purple-50/70 dark:bg-purple-950/25 border-purple-300/80 dark:border-purple-800/70"
+    : "bg-indigo-50/70 dark:bg-indigo-950/25 border-indigo-300/80 dark:border-indigo-800/70";
+  const titleClass = isEmerald
+    ? "text-emerald-950 dark:text-emerald-200"
+    : isPurple
+    ? "text-purple-950 dark:text-purple-200"
+    : "text-indigo-950 dark:text-indigo-200";
+  const iconClass = isEmerald
+    ? "w-5 h-5 text-emerald-600 dark:text-emerald-400"
+    : isPurple
+    ? "w-5 h-5 text-purple-600 dark:text-purple-400"
+    : "w-5 h-5 text-indigo-600 dark:text-indigo-400";
   const labelClass = isEmerald
-    ? "block text-xs font-bold uppercase text-emerald-950 mb-1"
-    : "block text-xs font-bold uppercase text-indigo-950 mb-1";
+    ? "block text-xs font-bold uppercase text-emerald-950 dark:text-emerald-200 mb-1"
+    : isPurple
+    ? "block text-xs font-bold uppercase text-purple-950 dark:text-purple-200 mb-1"
+    : "block text-xs font-bold uppercase text-indigo-950 dark:text-indigo-200 mb-1";
   const inputClass = isEmerald
-    ? "w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-white text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-    : "w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none";
-  const noteClass = isEmerald ? "text-[11px] text-emerald-700" : "text-[11px] text-indigo-700";
+    ? "w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
+    : isPurple
+    ? "w-full px-3.5 py-2.5 rounded-xl border border-purple-300 dark:border-purple-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono focus:ring-2 focus:ring-purple-500 outline-none"
+    : "w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm font-mono focus:ring-2 focus:ring-indigo-500 outline-none";
+  const noteClass = isEmerald
+    ? "text-[11px] text-emerald-700 dark:text-emerald-300"
+    : isPurple
+    ? "text-[11px] text-purple-700 dark:text-purple-300"
+    : "text-[11px] text-indigo-700 dark:text-indigo-300";
   const cleanLabel = infraLabel.trim() || "METRONEXIA";
 
   const selectedStat = backhaul ? backhaulCapacityMap?.[backhaul] : undefined;
@@ -79,7 +102,11 @@ export function MetronexiaConfigSection({
     (selectedStat.alertStatus === "warning" || selectedStat.alertStatus === "critical");
 
   return (
-    <div className={`${boxClass} border rounded-2xl p-6 space-y-4 animate-fadeIn`}>
+    <div
+      className={`${boxClass} border rounded-2xl ${
+        compact ? "p-4 space-y-3.5" : "p-6 space-y-4"
+      } animate-fadeIn`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className={`flex items-center space-x-2 ${titleClass} font-bold`}>
           <Network className={iconClass} />
@@ -90,8 +117,8 @@ export function MetronexiaConfigSection({
           <div
             className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
               globalCapacityAlert.severity === "critical"
-                ? "bg-rose-100 text-rose-800 border-rose-300"
-                : "bg-amber-100 text-amber-800 border-amber-300"
+                ? "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800"
+                : "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
             }`}
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -103,13 +130,19 @@ export function MetronexiaConfigSection({
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div
+        className={
+          compact
+            ? "grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+            : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"
+        }
+      >
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className={`text-xs font-bold uppercase ${titleClass}`}>
-              Backhaul <span className="text-rose-500">*</span>
+              Backhaul {requiredFields && <span className="text-rose-500">*</span>}
             </label>
-            <span className="text-[11px] text-slate-500 font-medium">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
               {backhaulOptions.length} Pilihan
             </span>
           </div>
@@ -122,11 +155,15 @@ export function MetronexiaConfigSection({
                 ? "Belum ada pilihan Backhaul Telkom..."
                 : "Pilih atau cari backhaul..."
             }
-            required
+            required={requiredFields}
             icon={
               <Server
                 className={`w-4 h-4 shrink-0 ${
-                  isEmerald ? "text-emerald-600" : "text-indigo-600"
+                  isEmerald
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : isPurple
+                    ? "text-purple-600 dark:text-purple-400"
+                    : "text-indigo-600 dark:text-indigo-400"
                 }`}
               />
             }
@@ -137,10 +174,10 @@ export function MetronexiaConfigSection({
             <p
               className={`text-[10px] font-bold mt-1 flex items-center gap-1 ${
                 selectedStat.alertStatus === "critical"
-                  ? "text-rose-600"
+                  ? "text-rose-600 dark:text-rose-400"
                   : selectedStat.alertStatus === "warning"
-                  ? "text-amber-700"
-                  : "text-emerald-700"
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-emerald-700 dark:text-emerald-400"
               }`}
             >
               {isItemAlert && <AlertTriangle className="w-3 h-3 shrink-0" />}
@@ -151,13 +188,17 @@ export function MetronexiaConfigSection({
               </span>
             </p>
           )}
-          <p className="text-[10px] text-slate-500 mt-1 flex flex-wrap items-center gap-1">
+          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-1">
             <span>Pilihan diambil dari sub-menu Backhaul Telkom.</span>
             {canManageBackhaulMenu && (
               <Link
                 href="/backhaul-telkom"
                 className={`inline-flex items-center gap-0.5 font-bold underline ${
-                  isEmerald ? "text-emerald-700" : "text-indigo-600"
+                  isEmerald
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : isPurple
+                    ? "text-purple-700 dark:text-purple-300"
+                    : "text-indigo-600 dark:text-indigo-300"
                 }`}
               >
                 <span>Kelola Pilihan</span>
@@ -169,11 +210,11 @@ export function MetronexiaConfigSection({
 
         <div>
           <label className={labelClass}>
-            SID (khusus {cleanLabel}) <span className="text-rose-500">*</span>
+            SID (khusus {cleanLabel}) {requiredFields && <span className="text-rose-500">*</span>}
           </label>
           <input
             type="text"
-            required
+            required={requiredFields}
             value={sid}
             onChange={(e) => onSidChange(e.target.value)}
             placeholder="Contoh: SID-MTX-9821"
@@ -183,11 +224,11 @@ export function MetronexiaConfigSection({
 
         <div>
           <label className={labelClass}>
-            AO (khusus {cleanLabel}) <span className="text-rose-500">*</span>
+            AO (khusus {cleanLabel}) {requiredFields && <span className="text-rose-500">*</span>}
           </label>
           <input
             type="text"
-            required
+            required={requiredFields}
             value={ao}
             onChange={(e) => onAoChange(e.target.value)}
             placeholder="Contoh: AO-MTX-2026-01"
@@ -197,11 +238,12 @@ export function MetronexiaConfigSection({
 
         <div>
           <label className={labelClass}>
-            No. Order (Khusus {cleanLabel}) <span className="text-rose-500">*</span>
+            No. Order (Khusus {cleanLabel}){" "}
+            {requiredFields && <span className="text-rose-500">*</span>}
           </label>
           <input
             type="text"
-            required
+            required={requiredFields}
             value={nomorOrder}
             onChange={(e) => onNomorOrderChange(e.target.value)}
             placeholder="Contoh: ORD-MTX-7712"
@@ -211,7 +253,8 @@ export function MetronexiaConfigSection({
       </div>
 
       <p className={noteClass}>
-        Data Backhaul, SID, AO, dan No. Order khusus {cleanLabel} wajib diisi untuk koordinasi aktivasi link &amp; cross-connect antar NOC. Penambahan/penghapusan pilihan Backhaul dikelola melalui menu <strong>Backhaul Telkom</strong>.
+        Data Backhaul, SID, AO, dan No. Order khusus {cleanLabel}{" "}
+        {requiredFields ? "wajib diisi" : "disiapkan"} untuk koordinasi aktivasi link &amp; cross-connect antar NOC. Penambahan/penghapusan pilihan Backhaul dikelola melalui menu <strong>Backhaul Telkom</strong>.
       </p>
     </div>
   );
