@@ -42,18 +42,34 @@ export interface StoredBackhaulCapacityConfig {
   items: Record<string, BackhaulItemCapacityConfig>;
 }
 
-export interface BackhaulSiteRef {
+export interface BackhaulSiteSummaryBase {
   id: string;
   site_id: string;
   kategori_layanan: string;
   sub_layanan: string | null;
   serviceCategory: BackhaulServiceCategory;
+  serviceLabel: string;
   nama_display: string;
-  status_layanan: string;
+  nama_pic: string;
+  kontak_pic: string | null;
+  alamat_instalasi: string | null;
+  server: string | null;
   infrastruktur: string | null;
+  media_koneksi: string | null;
+  backhaul: string | null;
+  sid: string | null;
+  ao: string | null;
+  nomor_order: string | null;
+  ip_public: string | null;
+  ip_private: string | null;
+  vlan: number | null;
   bandwidthLabel: string;
   bandwidthMbps: number;
+  status_layanan: string;
+  waktu_go_live: string | null;
 }
+
+export type BackhaulSiteRef = BackhaulSiteSummaryBase;
 
 export interface BackhaulBandwidthBreakdown {
   popSiteMbps: number;
@@ -98,23 +114,7 @@ export interface BackhaulCapacityAlert {
   timestamp: string;
 }
 
-export interface BackhaulServiceAllocationItem {
-  id: string;
-  site_id: string;
-  kategori_layanan: string;
-  sub_layanan: string | null;
-  serviceCategory: BackhaulServiceCategory;
-  serviceLabel: string;
-  nama_display: string;
-  nama_pic: string;
-  server: string | null;
-  infrastruktur: string | null;
-  media_koneksi: string | null;
-  backhaul: string | null;
-  sid: string | null;
-  bandwidthLabel: string;
-  bandwidthMbps: number;
-  status_layanan: string;
+export interface BackhaulServiceAllocationItem extends BackhaulSiteSummaryBase {
   isTelkomOrMetronexia: boolean;
   updated_at: string;
 }
@@ -314,7 +314,12 @@ export interface SiteRecordForBackhaul {
   kategori_layanan: string;
   sub_layanan: string | null;
   nama_pic: string;
+  kontak_pic?: string | null;
   nama_perusahaan: string | null;
+  alamat_instalasi?: string | null;
+  ip_public?: string | null;
+  ip_private?: string | null;
+  vlan?: number | null;
   server: string | null;
   infrastruktur: string | null;
   media_koneksi: string | null;
@@ -322,8 +327,46 @@ export interface SiteRecordForBackhaul {
   kapasitas_layanan: string | null;
   backhaul: string | null;
   sid: string | null;
+  ao?: string | null;
+  nomor_order?: string | null;
   status_layanan: string;
+  waktu_go_live?: Date | string | null;
   updated_at: Date | string;
+}
+
+function formatCategoryLabel(
+  category: BackhaulServiceCategory,
+  fallbackKategori: string
+): string {
+  if (category === "localloop") return "LocalLoop";
+  if (category === "enterprise_dedicated") return "Enterprise Dedicated";
+  if (category === "pop_site") return "POP Site";
+  return fallbackKategori || "Lainnya";
+}
+
+function formatPicContacts(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      const joined = parsed
+        .map((x) => (typeof x === "string" ? x.trim() : String(x || "").trim()))
+        .filter(Boolean)
+        .join(", ");
+      return joined || null;
+    }
+  } catch {
+    // Bukan JSON array: kembalikan string apa adanya
+  }
+  return trimmed;
+}
+
+function toIsoOrNull(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+  const str = String(val).trim();
+  return str || null;
 }
 
 export interface OrderRecordForBackhaul {
@@ -401,36 +444,42 @@ export function buildBackhaulTelkomOverviewData(input: {
       Boolean(site.media_koneksi?.toLowerCase().includes("metronexia")) ||
       Boolean(site.media_koneksi?.toLowerCase().includes("telkom"));
 
-    if (category !== "other") {
-      const categoryLabel =
-        category === "localloop"
-          ? "LocalLoop"
-          : category === "enterprise_dedicated"
-          ? "Enterprise Dedicated"
-          : "POP Site";
+    const categoryLabel = formatCategoryLabel(category, site.kategori_layanan);
+    const siteSummary: BackhaulSiteSummaryBase = {
+      id: site.id,
+      site_id: site.site_id,
+      kategori_layanan: site.kategori_layanan,
+      sub_layanan: site.sub_layanan,
+      serviceCategory: category,
+      serviceLabel: categoryLabel,
+      nama_display: site.nama_perusahaan || site.nama_pic,
+      nama_pic: site.nama_pic,
+      kontak_pic: formatPicContacts(site.kontak_pic),
+      alamat_instalasi: site.alamat_instalasi?.trim() || null,
+      server: site.server,
+      infrastruktur: site.infrastruktur,
+      media_koneksi: site.media_koneksi,
+      backhaul: cleanBackhaul,
+      sid: site.sid,
+      ao: site.ao?.trim() || null,
+      nomor_order: site.nomor_order?.trim() || null,
+      ip_public: site.ip_public?.trim() || null,
+      ip_private: site.ip_private?.trim() || null,
+      vlan: typeof site.vlan === "number" ? site.vlan : null,
+      bandwidthLabel: bwLabel,
+      bandwidthMbps: bwMbps,
+      status_layanan: site.status_layanan,
+      waktu_go_live: toIsoOrNull(site.waktu_go_live),
+    };
 
+    if (category !== "other") {
       const updatedIso =
         site.updated_at instanceof Date
           ? site.updated_at.toISOString()
           : String(site.updated_at || new Date().toISOString());
 
       serviceAllocations.push({
-        id: site.id,
-        site_id: site.site_id,
-        kategori_layanan: site.kategori_layanan,
-        sub_layanan: site.sub_layanan,
-        serviceCategory: category,
-        serviceLabel: categoryLabel,
-        nama_display: site.nama_perusahaan || site.nama_pic,
-        nama_pic: site.nama_pic,
-        server: site.server,
-        infrastruktur: site.infrastruktur,
-        media_koneksi: site.media_koneksi,
-        backhaul: cleanBackhaul,
-        sid: site.sid,
-        bandwidthLabel: bwLabel,
-        bandwidthMbps: bwMbps,
-        status_layanan: site.status_layanan,
+        ...siteSummary,
         isTelkomOrMetronexia: isTelkomInfra,
         updated_at: updatedIso,
       });
@@ -454,18 +503,7 @@ export function buildBackhaulTelkomOverviewData(input: {
         addBandwidthToBreakdown(totalBandwidth, category, bwMbps, true);
       }
 
-      entry.sites.push({
-        id: site.id,
-        site_id: site.site_id,
-        kategori_layanan: site.kategori_layanan,
-        sub_layanan: site.sub_layanan,
-        serviceCategory: category,
-        nama_display: site.nama_perusahaan || site.nama_pic,
-        status_layanan: site.status_layanan,
-        infrastruktur: site.infrastruktur,
-        bandwidthLabel: bwLabel,
-        bandwidthMbps: bwMbps,
-      });
+      entry.sites.push(siteSummary);
     } else if (isActive && isTelkomInfra && category !== "other") {
       // Site Metronexia/Telkom aktif yang belum dipilihkan nama Backhaul-nya tetap dihitung pada pool total Backhaul Telkom
       addBandwidthToBreakdown(unassignedTelkomBandwidth, category, bwMbps, true);
@@ -703,7 +741,12 @@ export async function getBackhaulTelkomOverview(): Promise<BackhaulTelkomOvervie
         kategori_layanan: true,
         sub_layanan: true,
         nama_pic: true,
+        kontak_pic: true,
         nama_perusahaan: true,
+        alamat_instalasi: true,
+        ip_public: true,
+        ip_private: true,
+        vlan: true,
         server: true,
         infrastruktur: true,
         media_koneksi: true,
@@ -711,7 +754,10 @@ export async function getBackhaulTelkomOverview(): Promise<BackhaulTelkomOvervie
         kapasitas_layanan: true,
         backhaul: true,
         sid: true,
+        ao: true,
+        nomor_order: true,
         status_layanan: true,
+        waktu_go_live: true,
         updated_at: true,
       },
       orderBy: { site_id: "asc" },

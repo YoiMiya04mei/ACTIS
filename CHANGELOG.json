@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.65",
+      "date": "2026-12-12T09:46:44+07:00",
+      "title": "Pop-up Ringkasan Data Penting Site di Backhaul Telkom",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan pop-up modal terpusat (BackhaulSiteSummaryModal) untuk menampilkan ringkasan data penting site (Bandwidth, Backhaul, Server, IP Public/Private, VLAN, SID/AO/No. Order, PIC, Alamat) tanpa redirect ke menu List POP Site"
+        },
+        {
+          "type": "improve",
+          "text": "Ganti tautan redirect pada chip site di daftar Backhaul Telkom dan tabel Manajemen Bandwidth Layanan menjadi tombol pembuka pop-up ringkasan dengan dukungan light-dismiss dan tombol Esc"
+        }
+      ]
+    },
+    {
       "version": "1.2.64",
       "date": "2026-12-12T09:11:01+07:00",
       "title": "Manajemen Kapasitas Total, Bandwidth Layanan, & Notif Warning Backhaul Telkom",

@@ -11,7 +11,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  ExternalLink,
+  Eye,
   Gauge,
   Layers,
   Loader2,
@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useDialog } from "@/context/DialogContext";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { BackhaulSiteSummaryModal } from "@/components/BackhaulSiteSummaryModal";
 import { NOTIF_SYNC_EVENT } from "@/components/notifications/NotificationShared";
 import {
   DEDICATED_SERVICE_OPTIONS,
@@ -40,6 +41,7 @@ import type {
   BackhaulCapacityAlert,
   BackhaulGlobalCapacityConfig,
   BackhaulServiceAllocationItem,
+  BackhaulSiteSummaryBase,
   BackhaulTelkomItemSummary,
 } from "@/lib/backhaulTelkomStore";
 
@@ -129,6 +131,8 @@ export default function BackhaulTelkomPage() {
   const [editServiceBandwidth, setEditServiceBandwidth] = useState("");
   const [editServiceCustomBw, setEditServiceCustomBw] = useState(false);
   const [editServiceNote, setEditServiceNote] = useState("");
+  const [selectedSiteModal, setSelectedSiteModal] =
+    useState<BackhaulSiteSummaryBase | null>(null);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -1517,14 +1521,12 @@ export default function BackhaulTelkomPage() {
                               <td colSpan={canManage ? 6 : 5} className="px-6 py-3">
                                 <div className="flex flex-wrap gap-2">
                                   {item.sites.map((s) => (
-                                    <Link
+                                    <button
                                       key={s.id}
-                                      href={
-                                        s.kategori_layanan === "Enterprise"
-                                          ? `/enterprise/${s.id}`
-                                          : `/pop-sites/${s.id}`
-                                      }
-                                      className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition"
+                                      type="button"
+                                      onClick={() => setSelectedSiteModal(s)}
+                                      title="Lihat ringkasan data penting site"
+                                      className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/40 transition cursor-pointer"
                                     >
                                       <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
                                         {s.site_id}
@@ -1541,8 +1543,8 @@ export default function BackhaulTelkomPage() {
                                       >
                                         {s.status_layanan}
                                       </span>
-                                      <ExternalLink className="w-3 h-3 text-slate-400" />
-                                    </Link>
+                                      <Eye className="w-3 h-3 text-indigo-400" />
+                                    </button>
                                   ))}
                                 </div>
                               </td>
@@ -1652,10 +1654,6 @@ export default function BackhaulTelkomPage() {
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                     {filteredServices.map((svc) => {
                       const isEditing = editingServiceId === svc.id;
-                      const detailHref =
-                        svc.kategori_layanan === "Enterprise"
-                          ? `/enterprise/${svc.id}`
-                          : `/pop-sites/${svc.id}`;
 
                       return (
                         <tr
@@ -1663,13 +1661,15 @@ export default function BackhaulTelkomPage() {
                           className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
                         >
                           <td className="py-3.5 px-4">
-                            <Link
-                              href={detailHref}
-                              className="font-mono font-bold text-indigo-700 dark:text-indigo-300 hover:underline inline-flex items-center gap-1"
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSiteModal(svc)}
+                              title="Lihat ringkasan data penting site"
+                              className="font-mono font-bold text-indigo-700 dark:text-indigo-300 hover:underline inline-flex items-center gap-1 cursor-pointer text-left"
                             >
                               <span>{svc.site_id}</span>
-                              <ExternalLink className="w-3 h-3 opacity-60" />
-                            </Link>
+                              <Eye className="w-3 h-3 opacity-70" />
+                            </button>
                             <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
                               {svc.nama_display}
                             </p>
@@ -1830,6 +1830,11 @@ export default function BackhaulTelkomPage() {
           </div>
         </div>
       )}
+
+      <BackhaulSiteSummaryModal
+        site={selectedSiteModal}
+        onClose={() => setSelectedSiteModal(null)}
+      />
     </div>
   );
 }
