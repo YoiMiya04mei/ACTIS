@@ -92,6 +92,8 @@ export type ActiveTab =
   | 'history-bpv'
   | 'create-kas'
   | 'history-kas'
+  | 'create-spl'
+  | 'history-spl'
   | 'templates'
   | 'users'
   | 'settings'

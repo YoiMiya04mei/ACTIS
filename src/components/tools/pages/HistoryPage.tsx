@@ -39,6 +39,7 @@ import type { BeritaAcaraDocument, BeritaAcaraTemplate } from '@/types/beritaAca
 import type { PermitBarangDocument, PermitBarangTemplate } from '@/types/permitBarang';
 import type { BankPaymentVoucherDocument } from '@/types/bankPaymentVoucher';
 import type { KasFinanceDocument } from '@/types/kasFinance';
+import type { SuratPerintahLemburDocument } from '@/types/suratPerintahLembur';
 import type { DocumentEditEntry } from '@/types/documentAudit';
 import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
@@ -49,6 +50,7 @@ import { beritaAcaraStorage } from '@/services/beritaAcaraStorage';
 import { permitBarangStorage } from '@/services/permitBarangStorage';
 import { bankPaymentVoucherStorage } from '@/services/bankPaymentVoucherStorage';
 import { kasFinanceStorage } from '@/services/kasFinanceStorage';
+import { suratPerintahLemburStorage } from '@/services/suratPerintahLemburStorage';
 import { RFOService } from '@/services/rfoService';
 import { PDFService } from '@/services/pdfService';
 import { RFOPaperDocument } from '@/components/tools/RFOPaperDocument';
@@ -57,6 +59,7 @@ import { BeritaAcaraPaperDocument } from '@/components/tools/BeritaAcaraPaperDoc
 import { PermitBarangPaperDocument } from '@/components/tools/PermitBarangPaperDocument';
 import { BankPaymentVoucherPaperDocument } from '@/components/tools/BankPaymentVoucherPaperDocument';
 import { KasFinancePaperDocument } from '@/components/tools/KasFinancePaperDocument';
+import { SuratPerintahLemburPaperDocument } from '@/components/tools/SuratPerintahLemburPaperDocument';
 import { formatIndonesianDateOnly, formatCreationTimestamp } from '@/utils/dateFormatter';
 import {
   formatSuratTugasExecutionDate,
@@ -91,9 +94,18 @@ import {
   downloadKasFinanceExcel,
   generateKasFinanceExcelBase64,
 } from '@/services/kasFinanceExcelService';
+import {
+  formatSplHeaderDate,
+  generateSuratPerintahLemburWhatsAppText,
+  generateSuratPerintahLemburFileName,
+} from '@/utils/suratPerintahLemburUtils';
+import {
+  downloadSuratPerintahLemburExcel,
+  generateSuratPerintahLemburExcelBase64,
+} from '@/services/suratPerintahLemburExcelService';
 import { generateRFOFileName } from '@/utils/slugify';
 
-export type UnifiedDocType = 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance';
+export type UnifiedDocType = 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance' | 'surat-lembur';
 
 export interface UnifiedDocumentItem {
   id: string;
@@ -119,6 +131,7 @@ export interface UnifiedDocumentItem {
   rawPermitBarang?: PermitBarangDocument;
   rawBankPaymentVoucher?: BankPaymentVoucherDocument;
   rawKasFinance?: KasFinanceDocument;
+  rawSuratLembur?: SuratPerintahLemburDocument;
 }
 
 function normalizeDocEditMeta(doc: {
@@ -159,9 +172,11 @@ interface HistoryPageProps {
   onDuplicateBankPaymentVoucher?: (doc: BankPaymentVoucherDocument) => void;
   onEditKasFinance?: (doc: KasFinanceDocument) => void;
   onDuplicateKasFinance?: (doc: KasFinanceDocument) => void;
+  onEditSuratLembur?: (doc: SuratPerintahLemburDocument) => void;
+  onDuplicateSuratLembur?: (doc: SuratPerintahLemburDocument) => void;
   addToast: (type: ToastMessage['type'], title: string, message?: string) => void;
   currentUser?: UserAccount | null;
-  initialTypeFilter?: 'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance';
+  initialTypeFilter?: 'all' | UnifiedDocType;
 }
 
 export const HistoryPage: React.FC<HistoryPageProps> = ({
@@ -182,6 +197,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   onDuplicateBankPaymentVoucher,
   onEditKasFinance,
   onDuplicateKasFinance,
+  onEditSuratLembur,
+  onDuplicateSuratLembur,
   addToast,
   currentUser,
   initialTypeFilter = 'all',
@@ -193,10 +210,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [permitBarangList, setPermitBarangList] = useState<PermitBarangDocument[]>([]);
   const [bankVoucherList, setBankVoucherList] = useState<BankPaymentVoucherDocument[]>([]);
   const [kasFinanceList, setKasFinanceList] = useState<KasFinanceDocument[]>([]);
+  const [suratLemburList, setSuratLemburList] = useState<SuratPerintahLemburDocument[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   // Filters & Search
-  const [typeFilter, setTypeFilter] = useState<'all' | 'rfo' | 'surat-tugas' | 'berita-acara' | 'permit-barang' | 'bank-voucher' | 'kas-finance'>(
+  const [typeFilter, setTypeFilter] = useState<'all' | UnifiedDocType>(
     initialTypeFilter
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -211,6 +229,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [selectedPermitBarang, setSelectedPermitBarang] = useState<PermitBarangDocument | null>(null);
   const [selectedBankPaymentVoucher, setSelectedBankPaymentVoucher] = useState<BankPaymentVoucherDocument | null>(null);
   const [selectedKasFinance, setSelectedKasFinance] = useState<KasFinanceDocument | null>(null);
+  const [selectedSuratLembur, setSelectedSuratLembur] = useState<SuratPerintahLemburDocument | null>(null);
   const [baModalPageTab, setBaModalPageTab] = useState<'all' | number>('all');
   const [pmModalPageTab, setPmModalPageTab] = useState<'all' | 1 | 2>('all');
 
@@ -255,6 +274,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
     if (emailTargetItem.type === 'kas-finance' && emailTargetItem.rawKasFinance) {
       return { category: 'kas-finance', kasFinance: emailTargetItem.rawKasFinance };
+    }
+    if (emailTargetItem.type === 'surat-lembur' && emailTargetItem.rawSuratLembur) {
+      return { category: 'surat-lembur', suratLembur: emailTargetItem.rawSuratLembur };
     }
     return null;
   }, [emailTargetItem, template]);
@@ -351,6 +373,29 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           ),
         });
       }
+      if (emailTargetItem.type === 'surat-lembur' && emailTargetItem.rawSuratLembur) {
+        if (format === 'xlsx') {
+          const contentBase64 = await generateSuratPerintahLemburExcelBase64(
+            emailTargetItem.rawSuratLembur
+          );
+          return {
+            filename: generateSuratPerintahLemburFileName(
+              emailTargetItem.rawSuratLembur,
+              'xlsx'
+            ),
+            contentBase64,
+            contentType:
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          };
+        }
+        return captureDocumentPdfAttachment({
+          elementId: 'direct-export-spl-doc',
+          filename: generateSuratPerintahLemburFileName(
+            emailTargetItem.rawSuratLembur,
+            'pdf'
+          ),
+        });
+      }
       return null;
     },
     [emailTargetItem]
@@ -362,13 +407,14 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const loadAllDocuments = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true);
     try {
-      const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs, kasDocs] = await Promise.all([
+      const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs, kasDocs, splDocs] = await Promise.all([
         storageService.getAllRFOs().catch(() => []),
         suratTugasStorage.getAllSuratTugas().catch(() => []),
         beritaAcaraStorage.getAllBeritaAcara().catch(() => []),
         permitBarangStorage.getAllPermitBarang().catch(() => []),
         bankPaymentVoucherStorage.getAllVouchers().catch(() => []),
         kasFinanceStorage.getAllKas().catch(() => []),
+        suratPerintahLemburStorage.getAllSpl().catch(() => []),
       ]);
       setRfos(rfoDocs);
       setSuratTugasList(stDocs);
@@ -376,6 +422,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       setPermitBarangList(pmDocs);
       setBankVoucherList(bpvDocs);
       setKasFinanceList(kasDocs);
+      setSuratLemburList(splDocs);
     } catch (e) {
       console.error('Failed to load documents:', e);
       if (!opts?.silent) {
@@ -523,13 +570,35 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       });
     });
 
+    // 7. Process Surat Perintah Lembur (SPL)
+    suratLemburList.forEach((spl) => {
+      const names = (spl.items || []).map((i) => i.namaKaryawan).filter(Boolean).join(', ');
+      list.push({
+        id: spl.id,
+        type: 'surat-lembur',
+        typeLabel: 'Surat Lembur',
+        number: spl.letterNumber || spl.id,
+        title: `SPL ${spl.divisi || 'Operasional'} — ${spl.lemburLokasi || '-'}`,
+        subtitle: `Karyawan: ${names || '-'} • Jenis: ${spl.jenisLembur || '-'}${
+          spl.keterangan ? ` • ${spl.keterangan}` : ''
+        }`,
+        date: formatSplHeaderDate(spl.tanggalLembur || spl.tanggalSpl),
+        createdDate: spl.tanggalSpl || (spl.createdAt ? spl.createdAt.slice(0, 10) : ''),
+        createdAt: spl.createdAt || spl.tanggalSpl || new Date().toISOString(),
+        creator: spl.createdByName || spl.dibuatOlehName || 'Staff NOC',
+        creatorRole: spl.createdByRole || 'noc_engineer',
+        ...normalizeDocEditMeta(spl),
+        rawSuratLembur: spl,
+      });
+    });
+
     // Sort
     return list.sort((a, b) => {
       const timeA = new Date(a.createdAt).getTime() || 0;
       const timeB = new Date(b.createdAt).getTime() || 0;
       return sortBy === 'newest' ? timeB - timeA : timeA - timeB;
     });
-  }, [rfos, suratTugasList, beritaAcaraList, permitBarangList, bankVoucherList, kasFinanceList, sortBy]);
+  }, [rfos, suratTugasList, beritaAcaraList, permitBarangList, bankVoucherList, kasFinanceList, suratLemburList, sortBy]);
 
   // Active Edit History Modal item (keeps synced live with unifiedItems)
   const activeEditHistoryItem = useMemo(() => {
@@ -602,6 +671,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         if (item.type === 'kas-finance' && item.rawKasFinance?.voucherDate) {
           candidates.add(item.rawKasFinance.voucherDate.slice(0, 10));
         }
+        if (item.type === 'surat-lembur' && item.rawSuratLembur?.tanggalSpl) {
+          candidates.add(item.rawSuratLembur.tanggalSpl.slice(0, 10));
+          if (item.rawSuratLembur.tanggalLembur) {
+            candidates.add(item.rawSuratLembur.tanggalLembur.slice(0, 10));
+          }
+        }
 
         if (item.createdAt) {
           candidates.add(item.createdAt.slice(0, 10));
@@ -640,6 +715,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       permitBarang: permitBarangList.length,
       bankVoucher: bankVoucherList.length,
       kasFinance: kasFinanceList.length,
+      suratLembur: suratLemburList.length,
     };
   }, [
     unifiedItems.length,
@@ -649,6 +725,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     permitBarangList.length,
     bankVoucherList.length,
     kasFinanceList.length,
+    suratLemburList.length,
   ]);
 
   // Reset Filters
@@ -680,6 +757,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       setSelectedBankPaymentVoucher(item.rawBankPaymentVoucher);
     } else if (item.type === 'kas-finance' && item.rawKasFinance) {
       setSelectedKasFinance(item.rawKasFinance);
+    } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+      setSelectedSuratLembur(item.rawSuratLembur);
     }
   };
 
@@ -893,6 +972,35 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             setExportingItem(null);
           }
         }, 250);
+      } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+        addToast('info', 'Membuat PDF Surat Perintah Lembur...', 'Sedang merender layout A4 Landscape.');
+        const isModalOpen = selectedSuratLembur?.id === item.id;
+        if (!isModalOpen) {
+          setExportingItem(item);
+        }
+
+        setTimeout(async () => {
+          try {
+            const targetId = isModalOpen
+              ? 'history-spl-modal-doc'
+              : 'direct-export-spl-doc';
+            const element = document.getElementById(targetId);
+            if (!element) {
+              addToast('error', 'Gagal', 'Elemen dokumen tidak ditemukan.');
+              return;
+            }
+
+            const filename = generateSuratPerintahLemburFileName(item.rawSuratLembur!, 'pdf');
+            await PDFService.exportSinglePagePDF(element, filename);
+            addToast('success', 'PDF Terunduh', filename);
+          } catch (e) {
+            console.error('SPL PDF error:', e);
+            addToast('error', 'Gagal', 'Terjadi kesalahan saat mengekspor PDF SPL.');
+          } finally {
+            setDownloadingId(null);
+            setExportingItem(null);
+          }
+        }, 250);
       }
     } catch {
       setDownloadingId(null);
@@ -913,6 +1021,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         await downloadKasFinanceExcel(item.rawKasFinance);
         const filename = generateKasFinanceFileName(item.rawKasFinance, 'xlsx');
         addToast('success', 'Excel Terunduh', `${filename} berhasil digenerate sesuai format Pengeluaran Kas.`);
+      } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+        addToast('info', 'Membuat File Excel...', 'Sedang memproses berkas Excel Surat Perintah Lembur...');
+        await downloadSuratPerintahLemburExcel(item.rawSuratLembur);
+        const filename = generateSuratPerintahLemburFileName(item.rawSuratLembur, 'xlsx');
+        addToast('success', 'Excel Terunduh', `${filename} berhasil digenerate.`);
       }
     } catch (e) {
       console.error('Excel download error:', e);
@@ -945,6 +1058,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         text = generateBankPaymentVoucherWhatsAppText(item.rawBankPaymentVoucher);
       } else if (item.type === 'kas-finance' && item.rawKasFinance) {
         text = generateKasFinanceWhatsAppText(item.rawKasFinance);
+      } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+        text = generateSuratPerintahLemburWhatsAppText(item.rawSuratLembur);
       }
 
       await navigator.clipboard.writeText(text);
@@ -972,6 +1087,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       onEditBankPaymentVoucher?.(item.rawBankPaymentVoucher);
     } else if (item.type === 'kas-finance' && item.rawKasFinance) {
       onEditKasFinance?.(item.rawKasFinance);
+    } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+      onEditSuratLembur?.(item.rawSuratLembur);
     }
   };
 
@@ -989,6 +1106,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       onDuplicateBankPaymentVoucher?.(item.rawBankPaymentVoucher);
     } else if (item.type === 'kas-finance' && item.rawKasFinance) {
       onDuplicateKasFinance?.(item.rawKasFinance);
+    } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+      onDuplicateSuratLembur?.(item.rawSuratLembur);
     }
   };
 
@@ -1020,6 +1139,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         await kasFinanceStorage.deleteKas(id);
         setKasFinanceList((prev) => prev.filter((v) => v.id !== id));
         success = true;
+      } else if (type === 'surat-lembur') {
+        await suratPerintahLemburStorage.deleteSpl(id);
+        setSuratLemburList((prev) => prev.filter((s) => s.id !== id));
+        success = true;
       }
 
       if (success) {
@@ -1030,6 +1153,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         if (selectedPermitBarang?.id === id) setSelectedPermitBarang(null);
         if (selectedBankPaymentVoucher?.id === id) setSelectedBankPaymentVoucher(null);
         if (selectedKasFinance?.id === id) setSelectedKasFinance(null);
+        if (selectedSuratLembur?.id === id) setSelectedSuratLembur(null);
       } else {
         addToast('error', 'Gagal', 'Dokumen tidak ditemukan.');
       }
@@ -1086,6 +1210,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             Kas Finance
           </span>
         );
+      case 'surat-lembur':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+            <Clock className="w-3 h-3 text-amber-600" />
+            Surat Lembur
+          </span>
+        );
     }
   };
 
@@ -1112,7 +1243,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         </div>
 
         {/* 2. Interactive Document Type Filter Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 sm:gap-3">
           <button
             onClick={() => setTypeFilter('all')}
             className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
@@ -1264,6 +1395,28 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             </div>
             {typeFilter === 'kas-finance' && (
               <span className="w-2 h-2 rounded-full bg-teal-600 shrink-0"></span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setTypeFilter('surat-lembur')}
+            className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
+              typeFilter === 'surat-lembur'
+                ? 'bg-white border-amber-500 shadow-xs ring-2 ring-amber-500/20'
+                : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 shadow-xs'
+            }`}
+          >
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                <Clock className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">Surat Lembur</p>
+                <p className="text-base sm:text-lg font-black text-amber-800">{counts.suratLembur}</p>
+              </div>
+            </div>
+            {typeFilter === 'surat-lembur' && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
             )}
           </button>
         </div>
@@ -1517,7 +1670,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                       </button>
                     )}
 
-                    {(item.type === 'bank-voucher' || item.type === 'kas-finance') && (
+                    {(item.type === 'bank-voucher' || item.type === 'kas-finance' || item.type === 'surat-lembur') && (
                       <button
                         onClick={() => handleExportExcel(item)}
                         className="p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-xs transition-colors cursor-pointer"
@@ -2316,6 +2469,166 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         </div>
       )}
 
+      {/* ================= MODAL PREVIEW SURAT PERINTAH LEMBUR (SPL) ================= */}
+      {selectedSuratLembur && (
+        <div className="print-modal fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-slate-900/80 backdrop-blur-xs overflow-y-auto">
+          <div className="print-modal-container relative bg-white border border-slate-200 rounded-2xl w-full max-w-6xl max-h-[96vh] sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+            <div className="no-print px-3.5 py-2.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-2 bg-white shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shrink-0">
+                  Surat Perintah Lembur
+                </span>
+                <span className="font-mono text-xs sm:text-sm text-slate-900 font-bold truncate">
+                  {selectedSuratLembur.letterNumber || selectedSuratLembur.id}
+                </span>
+                <span className="text-slate-400 hidden sm:inline">•</span>
+                <span className="text-xs text-slate-700 font-semibold truncate hidden sm:inline">
+                  {selectedSuratLembur.lemburLokasi}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  onClick={() => setTimeout(() => window.print(), 100)}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-xs text-slate-700 border border-slate-200 font-medium shadow-xs flex items-center gap-1.5 cursor-pointer"
+                  title="Cetak SPL"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Cetak</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const item = unifiedItems.find(
+                      (u) => u.id === selectedSuratLembur.id && u.type === 'surat-lembur'
+                    );
+                    if (item) handleDownloadPDF(item);
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-xs text-rose-700 border border-rose-200 font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Unduh PDF (A4 Landscape)"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">PDF</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const item = unifiedItems.find(
+                      (u) => u.id === selectedSuratLembur.id && u.type === 'surat-lembur'
+                    );
+                    if (item) setEmailTargetItem(item);
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-xs text-sky-700 border border-sky-200 font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Kirim Dokumen via Email Gateway"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Kirim Email</span>
+                </button>
+                <button
+                  onClick={async () => {
+                    try {
+                      addToast('info', 'Membuat Excel...', 'Sedang memproses Excel SPL...');
+                      await downloadSuratPerintahLemburExcel(selectedSuratLembur);
+                      const filename = generateSuratPerintahLemburFileName(
+                        selectedSuratLembur,
+                        'xlsx'
+                      );
+                      addToast('success', 'Excel Terunduh', `${filename} siap dibuka.`);
+                    } catch {
+                      addToast('error', 'Gagal', 'Terjadi kesalahan saat mengekspor Excel.');
+                    }
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs text-white font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="Unduh Excel (.xlsx) SPL"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ekspor Excel</span>
+                  <span className="sm:hidden font-semibold">Excel</span>
+                </button>
+                <button
+                  onClick={() => setSelectedSuratLembur(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer ml-0.5 sm:ml-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="no-print px-3.5 py-2 sm:px-5 sm:py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] sm:text-xs text-slate-600 shrink-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="flex items-center gap-1.5 text-amber-800 font-medium">
+                  <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>
+                    Dibuat:{' '}
+                    <strong className="text-slate-900 font-semibold">
+                      {formatCreationTimestamp(selectedSuratLembur.createdAt)}
+                    </strong>
+                  </span>
+                </span>
+                <span className="text-slate-300 hidden sm:inline">•</span>
+                <span className="flex items-center gap-1.5 text-slate-600">
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    Dibuat oleh:{' '}
+                    <strong className="text-slate-900 font-semibold">
+                      {selectedSuratLembur.dibuatOlehName || '-'}
+                    </strong>
+                  </span>
+                </span>
+                {((selectedSuratLembur.editHistory &&
+                  selectedSuratLembur.editHistory.length > 0) ||
+                  selectedSuratLembur.lastEditedByName) && (
+                  <>
+                    <span className="text-slate-300 hidden sm:inline">•</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditHistoryModalTarget({
+                          id: selectedSuratLembur.id,
+                          type: 'surat-lembur',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-medium cursor-pointer transition-colors"
+                    >
+                      <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Terakhir diedit:{' '}
+                        <strong>
+                          {selectedSuratLembur.lastEditedByName ||
+                            selectedSuratLembur.editHistory?.[0]?.editedByName ||
+                            '-'}
+                        </strong>{' '}
+                        (
+                        {formatCreationTimestamp(
+                          selectedSuratLembur.lastEditedAt ||
+                            selectedSuratLembur.editHistory?.[0]?.editedAt ||
+                            selectedSuratLembur.updatedAt
+                        )}
+                        )
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="font-mono font-bold text-amber-900">
+                {selectedSuratLembur.items?.length || 0} Karyawan
+              </div>
+            </div>
+
+            <div className="print-modal-body p-2 sm:p-4 lg:p-6 overflow-auto bg-slate-100/70 flex justify-start lg:justify-center">
+              <div
+                id="history-spl-modal-doc"
+                className="print-modal-doc-wrapper w-[1123px] min-w-[1123px] shadow-lg shadow-slate-300/60 rounded-sm"
+              >
+                <SuratPerintahLemburPaperDocument
+                  doc={selectedSuratLembur}
+                  logoUrl={template?.logoUrl}
+                  id="surat-perintah-lembur-paper-doc"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= EDIT HISTORY TIMELINE MODAL ================= */}
       {activeEditHistoryItem && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
@@ -2501,9 +2814,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             className="no-print"
             style={{
               position: 'fixed',
-              left: '-9999px',
+              left: '-14000px',
               top: 0,
-              width: '794px',
+              width: offscreenDoc.type === 'surat-lembur' ? '1123px' : '794px',
               opacity: 0,
               pointerEvents: 'none',
               zIndex: -1,
@@ -2565,6 +2878,16 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 <KasFinancePaperDocument
                   doc={offscreenDoc.rawKasFinance}
                   id="direct-export-kas-paper"
+                />
+              </div>
+            )}
+
+            {offscreenDoc.type === 'surat-lembur' && offscreenDoc.rawSuratLembur && (
+              <div id="direct-export-spl-doc" className="w-[1123px]">
+                <SuratPerintahLemburPaperDocument
+                  doc={offscreenDoc.rawSuratLembur}
+                  logoUrl={template?.logoUrl}
+                  id="direct-export-spl-paper"
                 />
               </div>
             )}

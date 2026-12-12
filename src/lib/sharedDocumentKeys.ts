@@ -5,6 +5,7 @@ export const SHARED_DOCUMENT_KEYS = [
   "jdp_permit_barang_documents_v1",
   "jdp_bank_payment_voucher_documents_v1",
   "jdp_kas_finance_documents_v1",
+  "jdp_surat_perintah_lembur_documents_v1",
 ] as const;
 
 export const SHARED_TEMPLATE_KEYS = [
@@ -30,6 +31,7 @@ export const SAMPLE_DOC_IDS_BY_KEY: Record<SharedDocumentKey, readonly string[]>
   jdp_permit_barang_documents_v1: ["PM-20251209-001"],
   jdp_bank_payment_voucher_documents_v1: ["BPV-20260917-001"],
   jdp_kas_finance_documents_v1: ["KAS-20261201-001"],
+  jdp_surat_perintah_lembur_documents_v1: ["SPL-20260815-001"],
 };
 
 const SHARED_DOC_KEY_SET = new Set<string>(SHARED_DOCUMENT_KEYS);

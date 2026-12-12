@@ -25,8 +25,10 @@ import type { BankPaymentVoucherDocument } from "@/types/bankPaymentVoucher";
 import { bankPaymentVoucherStorage } from "@/services/bankPaymentVoucherStorage";
 import type { KasFinanceDocument } from "@/types/kasFinance";
 import { kasFinanceStorage } from "@/services/kasFinanceStorage";
+import type { SuratPerintahLemburDocument } from "@/types/suratPerintahLembur";
+import { suratPerintahLemburStorage } from "@/services/suratPerintahLemburStorage";
 
-type DocTab = "create" | "create-st" | "create-ba" | "create-pm" | "create-bpv" | "create-kas";
+type DocTab = "create" | "create-st" | "create-ba" | "create-pm" | "create-bpv" | "create-kas" | "create-spl";
 
 interface ActiveEditMeta {
   typeLabel: string;
@@ -83,6 +85,8 @@ function DocumentsRouteContent() {
     useState<BankPaymentVoucherDocument | null>(null);
   const [editingKasFinance, setEditingKasFinance] =
     useState<KasFinanceDocument | null>(null);
+  const [editingSuratLembur, setEditingSuratLembur] =
+    useState<SuratPerintahLemburDocument | null>(null);
 
   const [activeEditMeta, setActiveEditMeta] = useState<ActiveEditMeta | null>(null);
   const [resolvedParamKey, setResolvedParamKey] = useState<string>("");
@@ -103,6 +107,7 @@ function DocumentsRouteContent() {
     setEditingPermitBarang(null);
     setEditingBankPaymentVoucher(null);
     setEditingKasFinance(null);
+    setEditingSuratLembur(null);
     setActiveEditMeta(null);
   }, []);
 
@@ -287,6 +292,30 @@ function DocumentsRouteContent() {
           return;
         }
 
+        if (typeParam === "surat-lembur") {
+          const doc = await suratPerintahLemburStorage.getSplById(idParam!);
+          if (cancelled) return;
+          if (!doc) {
+            addToast("error", "Dokumen Tidak Ditemukan", `Arsip Surat Perintah Lembur (${idParam}) tidak ditemukan.`);
+            setResolvedParamKey("");
+            router.replace("/tools/documents");
+            return;
+          }
+          setActiveTab("create-spl");
+          setEditingSuratLembur(
+            isEditMode ? doc : stripAuditAndIdentityForDuplicate(doc)
+          );
+          if (isEditMode) {
+            setActiveEditMeta({
+              typeLabel: "Surat Perintah Lembur",
+              number: doc.letterNumber || doc.id,
+              id: doc.id,
+            });
+          }
+          setResolvedParamKey(paramKey);
+          return;
+        }
+
         addToast("error", "Jenis Dokumen Tidak Dikenal", `Tipe '${typeParam}' tidak valid.`);
         setResolvedParamKey("");
         router.replace("/tools/documents");
@@ -445,7 +474,8 @@ function DocumentsRouteContent() {
                 tab === "create-ba" ||
                 tab === "create-pm" ||
                 tab === "create-bpv" ||
-                tab === "create-kas"
+                tab === "create-kas" ||
+                tab === "create-spl"
               ) {
                 if (tab !== activeTab && paramKey) {
                   clearAllEditingStates();
@@ -515,6 +545,17 @@ function DocumentsRouteContent() {
                 Boolean(activeEditMeta || editingKasFinance?.id),
                 "Mengedit dokumen Kas Finance (Cash)",
                 "Menerbitkan Voucher Pengeluaran Kas (Kas Finance)"
+              )
+            }
+            editingSuratLembur={editingSuratLembur}
+            onSuratLemburSaved={() =>
+              handleAfterDocumentSaved(
+                activeEditMeta?.number ||
+                  editingSuratLembur?.letterNumber ||
+                  "Surat Perintah Lembur",
+                Boolean(activeEditMeta || editingSuratLembur?.id),
+                "Mengedit dokumen Surat Perintah Lembur",
+                "Menerbitkan Surat Perintah Lembur (SPL)"
               )
             }
             addToast={addToast}

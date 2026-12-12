@@ -1,11 +1,12 @@
 import React from 'react';
-import { AlertCircle, ClipboardList, FileText, PackageCheck, CreditCard, Banknote } from 'lucide-react';
+import { AlertCircle, ClipboardList, FileText, PackageCheck, CreditCard, Banknote, Clock } from 'lucide-react';
 import type { ActiveTab, RFODocument, RFOTemplate } from '@/types/rfo';
 import type { SuratTugasDocument, SuratTugasTemplate } from '@/types/suratTugas';
 import type { BeritaAcaraDocument, BeritaAcaraTemplate } from '@/types/beritaAcara';
 import type { PermitBarangDocument, PermitBarangTemplate } from '@/types/permitBarang';
 import type { BankPaymentVoucherDocument } from '@/types/bankPaymentVoucher';
 import type { KasFinanceDocument } from '@/types/kasFinance';
+import type { SuratPerintahLemburDocument } from '@/types/suratPerintahLembur';
 import type { UserAccount } from '@/types/auth';
 import type { ToastMessage } from '@/components/tools/Toast';
 
@@ -15,9 +16,10 @@ import { CreateBeritaAcaraPage } from './CreateBeritaAcaraPage';
 import { CreatePermitBarangPage } from './CreatePermitBarangPage';
 import { CreateBankPaymentVoucherPage } from './CreateBankPaymentVoucherPage';
 import { CreateKasFinancePage } from './CreateKasFinancePage';
+import { CreateSuratPerintahLemburPage } from './CreateSuratPerintahLemburPage';
 
 interface CreateUnifiedDocumentPageProps {
-  activeTab: 'create' | 'create-st' | 'create-ba' | 'create-pm' | 'create-bpv' | 'create-kas';
+  activeTab: 'create' | 'create-st' | 'create-ba' | 'create-pm' | 'create-bpv' | 'create-kas' | 'create-spl';
   setActiveTab: (tab: ActiveTab) => void;
   // RFO Props
   template: RFOTemplate;
@@ -41,6 +43,9 @@ interface CreateUnifiedDocumentPageProps {
   // Kas Finance Props
   editingKasFinance?: KasFinanceDocument | null;
   onKasFinanceSaved?: () => void;
+  // Surat Perintah Lembur Props
+  editingSuratLembur?: SuratPerintahLemburDocument | null;
+  onSuratLemburSaved?: () => void;
   // Common
   addToast: (type: ToastMessage['type'], title: string, message?: string) => void;
   currentUser: UserAccount | null;
@@ -65,6 +70,8 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
   onBankPaymentVoucherSaved,
   editingKasFinance,
   onKasFinanceSaved,
+  editingSuratLembur,
+  onSuratLemburSaved,
   addToast,
   currentUser,
 }) => {
@@ -166,6 +173,21 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
               <span className="sm:hidden">Kas Finance</span>
               <span className="hidden sm:inline">Kas Finance (Cash)</span>
             </button>
+
+            {/* 7. Surat Perintah Lembur Switcher */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('create-spl')}
+              className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer shrink-0 ${
+                activeTab === 'create-spl'
+                  ? 'bg-white text-amber-800 border border-amber-300 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+              }`}
+            >
+              <Clock className={`w-3.5 h-3.5 ${activeTab === 'create-spl' ? 'text-amber-600' : 'text-slate-400'}`} />
+              <span className="sm:hidden">Surat Lembur</span>
+              <span className="hidden sm:inline">Surat Perintah Lembur</span>
+            </button>
           </div>
         </div>
       </div>
@@ -230,6 +252,16 @@ export const CreateUnifiedDocumentPage: React.FC<CreateUnifiedDocumentPageProps>
             initialEditData={editingKasFinance}
             onSaved={onKasFinanceSaved}
             currentUser={currentUser}
+          />
+        )}
+
+        {activeTab === 'create-spl' && (
+          <CreateSuratPerintahLemburPage
+            addToast={addToast}
+            initialEditData={editingSuratLembur}
+            onSaved={onSuratLemburSaved}
+            currentUser={currentUser}
+            logoUrl={template?.logoUrl}
           />
         )}
       </div>

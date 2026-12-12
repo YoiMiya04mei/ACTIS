@@ -169,6 +169,12 @@ export default function DocumentHistoryRoute() {
           onDuplicateKasFinance={(doc) => {
             router.push(`/tools/documents?mode=duplicate&type=kas-finance&id=${encodeURIComponent(doc.id)}`);
           }}
+          onEditSuratLembur={(doc) => {
+            router.push(`/tools/documents?mode=edit&type=surat-lembur&id=${encodeURIComponent(doc.id)}`);
+          }}
+          onDuplicateSuratLembur={(doc) => {
+            router.push(`/tools/documents?mode=duplicate&type=surat-lembur&id=${encodeURIComponent(doc.id)}`);
+          }}
           addToast={addToast}
           currentUser={toolUser}
         />

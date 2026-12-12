@@ -4,7 +4,8 @@ export type DocumentEmailCategory =
   | "berita-acara"
   | "permit-barang"
   | "bank-voucher"
-  | "kas-finance";
+  | "kas-finance"
+  | "surat-lembur";
 
 export type EmailEncryptionMode = "tls" | "ssl" | "none";
 
@@ -68,6 +69,7 @@ export const DOCUMENT_CATEGORY_LABELS: Record<DocumentEmailCategory, string> = {
   "permit-barang": "Permit Keluar / Masuk Barang",
   "bank-voucher": "Bank Payment Voucher",
   "kas-finance": "Kas Finance (Pengeluaran Kas)",
+  "surat-lembur": "Surat Perintah Lembur",
 };
 
 export const DEFAULT_CATEGORY_EMAIL_TEMPLATES: Record<
@@ -122,6 +124,14 @@ export const DEFAULT_CATEGORY_EMAIL_TEMPLATES: Record<
       "Mohon dapat ditinjau dan diproses sesuai prosedur persetujuan kas finance serta diarsipkan sebagai bukti transaksi pengeluaran kas.",
     defaultRecipients: "",
   },
+  "surat-lembur": {
+    subjectPrefix: "[Surat Perintah Lembur]",
+    explanationIntro:
+      "Bersama email ini kami sampaikan dokumen Surat Perintah Lembur (SPL) sebagai pemberitahuan serta persetujuan penugasan kerja lembur karyawan sesuai jadwal dan uraian tugas yang terlampir.",
+    closingNote:
+      "Mohon persetujuan dan pengarsipan dari Dept. Head Operations serta Dept. Head HR terkait pelaksanaan lembur pada surat terlampir.",
+    defaultRecipients: "",
+  },
 };
 
 export const DOCUMENT_EMAIL_CATEGORIES: readonly DocumentEmailCategory[] = [
@@ -131,6 +141,7 @@ export const DOCUMENT_EMAIL_CATEGORIES: readonly DocumentEmailCategory[] = [
   "permit-barang",
   "bank-voucher",
   "kas-finance",
+  "surat-lembur",
 ] as const;
 
 const EMAIL_ADDRESS_REGEX =

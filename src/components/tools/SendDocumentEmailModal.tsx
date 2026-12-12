@@ -503,7 +503,8 @@ export const SendDocumentEmailModal: React.FC<SendDocumentEmailModalProps> = ({
                 </div>
 
                 {(draftPreview.category === "bank-voucher" ||
-                  draftPreview.category === "kas-finance") &&
+                  draftPreview.category === "kas-finance" ||
+                  draftPreview.category === "surat-lembur") &&
                   attachDocument && (
                   <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 shrink-0">
                     <button

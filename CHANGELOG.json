@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.68",
+      "date": "2026-12-12T13:36:47+07:00",
+      "title": "Surat Perintah Lembur (SPL) A4 Landscape, Export PDF/Excel, Arsip & Email Gateway",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan tipe dokumen baru Surat Perintah Lembur (SPL) pada menu Dokumen & Surat yang dapat diakses oleh seluruh operator maupun administrator."
+        },
+        {
+          "type": "feat",
+          "text": "Hadirkan pratinjau kertas A4 Landscape 1:1 lengkap dengan banner kuning (#FFFF00), tabel 8 kolom Jam Lembur (Mulai/Selesai), minimal 6 baris, logo JDP, dan blok tanda tangan Dibuat oleh serta Mengetahui (Dept. Head Operations & Dept. Head HR)."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan fitur ekspor PDF A4 Landscape, ekspor Excel (.xlsx) siap cetak 1 halaman, ringkasan WhatsApp, lampiran PDF/Excel via Email Gateway, serta TTD kanvas/upload untuk pembuat SPL."
+        },
+        {
+          "type": "improve",
+          "text": "Integrasikan arsip SPL ke database sinkronisasi bersama, riwayat edit audit diff, serta filter dan aksi penuh di Arsip Dokumen (Lihat, Edit, Duplikat, Unduh PDF/Excel, Salin WA, Kirim Email, Hapus)."
+        }
+      ]
+    },
+    {
       "version": "1.2.67",
       "date": "2026-12-12T11:21:48+07:00",
       "title": "Pemilihan Dropdown & Section Partner Bersyarat pada Edit Data Sirkuit",

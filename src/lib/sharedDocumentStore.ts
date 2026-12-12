@@ -135,6 +135,16 @@ const DOC_DIFF_GROUPS: Record<
       fields: ["approvedByName", "processedName", "recordedByName", "acknowledgedByName"],
     },
   ],
+  jdp_surat_perintah_lembur_documents_v1: [
+    { label: "Nomor & Tanggal SPL", fields: ["letterNumber", "tanggalSpl", "tanggalLembur"] },
+    { label: "Divisi, Jenis & Lokasi Lembur", fields: ["divisi", "jenisLembur", "lemburLokasi", "keterangan"] },
+    { label: "Daftar Karyawan Lembur", fields: ["items"] },
+    { label: "Dibuat Oleh / TTD", fields: ["dibuatOlehName", "dibuatOlehJabatan", "dibuatOlehSignature"] },
+    {
+      label: "Pejabat Mengetahui",
+      fields: ["mengetahui1Name", "mengetahui1Position", "mengetahui2Name", "mengetahui2Position"],
+    },
+  ],
 };
 
 export function sanitizeEditHistory(raw: unknown): DocumentEditEntry[] {

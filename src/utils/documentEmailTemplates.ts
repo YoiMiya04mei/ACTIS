@@ -11,6 +11,7 @@ import type { BeritaAcaraDocument } from "@/types/beritaAcara";
 import type { PermitBarangDocument } from "@/types/permitBarang";
 import type { BankPaymentVoucherDocument } from "@/types/bankPaymentVoucher";
 import type { KasFinanceDocument } from "@/types/kasFinance";
+import type { SuratPerintahLemburDocument } from "@/types/suratPerintahLembur";
 import { formatIndonesianDateOnly, formatIndonesianDateTime } from "@/utils/dateFormatter";
 import { formatRupiahFull } from "@/utils/bankPaymentVoucherUtils";
 import { generateRFOFileName } from "@/utils/slugify";
@@ -19,6 +20,11 @@ import { generateBeritaAcaraFileName } from "@/utils/beritaAcaraUtils";
 import { generatePermitBarangFileName } from "@/utils/permitBarangUtils";
 import { generateBankPaymentVoucherFileName } from "@/utils/bankPaymentVoucherUtils";
 import { generateKasFinanceFileName } from "@/utils/kasFinanceUtils";
+import {
+  formatSplHeaderDate,
+  formatSplTableDate,
+  generateSuratPerintahLemburFileName,
+} from "@/utils/suratPerintahLemburUtils";
 
 export interface DocumentEmailDraftPayload {
   category: DocumentEmailCategory;
@@ -42,6 +48,7 @@ export interface BuildDocumentEmailInput {
   permitBarang?: PermitBarangDocument;
   bankVoucher?: BankPaymentVoucherDocument;
   kasFinance?: KasFinanceDocument;
+  suratLembur?: SuratPerintahLemburDocument;
   categoryTemplates?: Partial<Record<DocumentEmailCategory, CategoryEmailTemplateConfig>>;
   signatureText?: string;
 }
@@ -338,6 +345,62 @@ export function buildDocumentEmailDraft(input: BuildDocumentEmailInput): Documen
     };
   }
 
+  if (input.category === "surat-lembur" && input.suratLembur) {
+    const spl = input.suratLembur;
+    const rowsText =
+      spl.items && spl.items.length > 0
+        ? spl.items.map(
+            (item, idx) =>
+              `  ${idx + 1}. ${item.namaKaryawan || "-"} (${item.jabatan || "-"}) | ${formatSplTableDate(
+                item.tanggal || spl.tanggalLembur
+              )} | ${item.jamMulai || "--:--"}-${item.jamSelesai || "--:--"} | ${
+                item.uraianTugas || "-"
+              }`
+          )
+        : ["  - (Belum ada daftar karyawan)"];
+
+    const lines = [
+      "Yth. Dept. Head Operations / Dept. Head HR / Tim Terkait,",
+      "",
+      tpl.explanationIntro,
+      "",
+      "Ringkasan Surat Perintah Lembur (SPL):",
+      `- No. Arsip SPL     : ${spl.letterNumber || spl.id || "-"}`,
+      `- Tanggal SPL       : ${formatSplHeaderDate(spl.tanggalSpl)}`,
+      `- Tanggal Lembur    : ${formatSplHeaderDate(spl.tanggalLembur)}`,
+      `- Divisi/Departemen : ${spl.divisi || "-"}`,
+      `- Jenis Lembur      : ${spl.jenisLembur || "-"}`,
+      `- Lembur Lokasi     : ${spl.lemburLokasi || "-"}`,
+      `- Keterangan        : ${spl.keterangan || "-"}`,
+      `- Dibuat Oleh       : ${spl.dibuatOlehName || "-"} (${spl.dibuatOlehJabatan || "-"})`,
+      "- Rincian Karyawan Lembur :",
+      ...rowsText,
+      "",
+      tpl.closingNote,
+      "Dokumen resmi Surat Perintah Lembur terlampir pada email ini.",
+    ];
+
+    return {
+      category: "surat-lembur",
+      categoryLabel,
+      documentNumber: spl.letterNumber || spl.id || "-",
+      documentTitle: `Surat Perintah Lembur — ${spl.lemburLokasi || spl.divisi || "-"}`,
+      defaultRecipients: tpl.defaultRecipients,
+      defaultSubject: `${tpl.subjectPrefix} ${spl.divisi || "Operasional"} — ${
+        spl.lemburLokasi || "-"
+      } (${formatSplHeaderDate(spl.tanggalLembur)})`,
+      explanationSummary:
+        "Redaksi otomatis SPL merangkum tanggal, divisi, jenis & lokasi lembur, keterangan tugas, serta daftar karyawan lembur.",
+      defaultBodyText: appendSignature(
+        lines,
+        input.signatureText,
+        spl.companyName || "PT Jembatan Data Pangrango"
+      ),
+      suggestedPdfFilename: generateSuratPerintahLemburFileName(spl, "pdf"),
+      suggestedExcelFilename: generateSuratPerintahLemburFileName(spl, "xlsx"),
+    };
+  }
+
   // Bank Payment Voucher fallback
   const bpv = input.bankVoucher!;
   const itemsList =
@@ -411,7 +474,9 @@ export function buildDocumentEmailHtmlBody(params: {
             ? "#7c3aed"
             : params.category === "kas-finance"
               ? "#0f766e"
-              : "#4338ca";
+              : params.category === "surat-lembur"
+                ? "#ca8a04"
+                : "#4338ca";
 
   const paragraphs = params.bodyText
     .split(/\n{2,}/)

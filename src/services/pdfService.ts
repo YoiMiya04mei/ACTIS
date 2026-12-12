@@ -30,9 +30,19 @@ export class PDFService {
       })
     );
 
-    // Standard A4 pixel dimensions at 96 DPI: 210mm = 794px, 297mm = 1123px
-    const targetWidth = 794;
-    const targetHeight = 1123;
+    const isLandscape =
+      element.classList.contains('surat-perintah-lembur-container') ||
+      element.classList.contains('surat-perintah-lembur-page') ||
+      Boolean(
+        element.querySelector(
+          '.surat-perintah-lembur-container, .surat-perintah-lembur-page'
+        )
+      );
+
+    // Standard A4 pixel dimensions at 96 DPI:
+    // Portrait: 210mm = 794px, 297mm = 1123px | Landscape: 297mm = 1123px, 210mm = 794px
+    const targetWidth = isLandscape ? 1123 : 794;
+    const targetHeight = isLandscape ? 794 : 1123;
 
     const originalShadow = element.style.boxShadow;
     element.style.boxShadow = 'none';
@@ -66,11 +76,13 @@ export class PDFService {
             !paperElement.classList.contains('bank-voucher-page') &&
             !paperElement.classList.contains('kas-finance-container') &&
             !paperElement.classList.contains('kas-finance-page') &&
+            !paperElement.classList.contains('surat-perintah-lembur-container') &&
+            !paperElement.classList.contains('surat-perintah-lembur-page') &&
             !paperElement.classList.contains('form-barang-container') &&
             !paperElement.classList.contains('form-barang-page')
           ) {
             const found = paperElement.querySelector<HTMLElement>(
-              '.rfo-document-container, .surat-tugas-container, .berita-acara-page, .berita-acara-single-page, .permit-barang-container, .permit-barang-page, .bank-voucher-container, .bank-voucher-page, .kas-finance-container, .kas-finance-page, .form-barang-container, .form-barang-page'
+              '.rfo-document-container, .surat-tugas-container, .berita-acara-page, .berita-acara-single-page, .permit-barang-container, .permit-barang-page, .bank-voucher-container, .bank-voucher-page, .kas-finance-container, .kas-finance-page, .surat-perintah-lembur-container, .surat-perintah-lembur-page, .form-barang-container, .form-barang-page'
             );
             if (found) {
               paperElement = found;
@@ -151,21 +163,37 @@ export class PDFService {
       throw new Error('Tidak ada halaman dokumen yang dapat diekspor ke PDF.');
     }
 
+    const detectLandscape = (el: HTMLElement) =>
+      el.classList.contains('surat-perintah-lembur-container') ||
+      el.classList.contains('surat-perintah-lembur-page') ||
+      Boolean(
+        el.querySelector(
+          '.surat-perintah-lembur-container, .surat-perintah-lembur-page'
+        )
+      );
+
+    const firstLandscape = detectLandscape(list[0]);
+
     const pdf = new jsPDF({
-      orientation: 'portrait',
+      orientation: firstLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
       format: 'a4',
       compress: true,
     });
 
     for (let i = 0; i < list.length; i++) {
+      const pageLandscape = detectLandscape(list[i]);
       if (i > 0) {
-        pdf.addPage('a4', 'portrait');
+        pdf.addPage('a4', pageLandscape ? 'landscape' : 'portrait');
       }
       const canvas = await this.renderElementToCanvas(list[i]);
       const imgData = canvas.toDataURL('image/jpeg', jpegQuality);
-      // 210mm x 297mm full bleed
-      pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+      if (pageLandscape) {
+        pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+      } else {
+        // 210mm x 297mm full bleed
+        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+      }
     }
 
     return pdf;
