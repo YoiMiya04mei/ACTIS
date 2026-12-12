@@ -9,23 +9,87 @@ import { ensureIcmpMonitorForSite } from "@/lib/icmpMonitorService";
 import { recordActivity, parseUserAgent } from "@/lib/activityLogService";
 import { requireAuth } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
+function serializeKontakPic(raw?: string | null, fallbackList: string[] = ["-"]): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) return JSON.stringify(fallbackList);
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed
+          .map((x) => String(x || "").trim())
+          .filter(Boolean);
+        return JSON.stringify(cleaned.length > 0 ? cleaned : fallbackList);
+      }
+    } catch {
+      // Fallback ke parsing biasa jika JSON tidak valid
+    }
+  }
+  const parts = trimmed
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return JSON.stringify(parts.length > 0 ? parts : fallbackList);
+}
+
 /**
  * GET /api/pop-sites/import
- * Mengunduh file template CSV resmi untuk import POP Site.
+ * Mengunduh file template CSV resmi yang terisi data POP Site eksisting saat ini (atau contoh jika masih kosong).
  */
 export async function GET(request: NextRequest) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const csvContent = generatePopSiteCsvTemplate();
+    const { searchParams } = new URL(request.url);
+    const mode = searchParams.get("mode");
+
+    const existingSites =
+      mode === "sample"
+        ? []
+        : await prisma.popSite.findMany({
+            where: {
+              OR: [
+                { kategori_layanan: "POP Site" },
+                { kategori_layanan: { not: "Enterprise" } },
+              ],
+            },
+            select: {
+              site_id: true,
+              initial_ticket: true,
+              nama_pic: true,
+              nama_perusahaan: true,
+              kontak_pic: true,
+              email_pic: true,
+              alamat_instalasi: true,
+              layanan_dedicated: true,
+              vlan: true,
+              infrastruktur: true,
+              media_koneksi: true,
+              server: true,
+              backhaul: true,
+              ip_public: true,
+              ip_private: true,
+              sn_ont: true,
+              sid: true,
+              ao: true,
+              nomor_order: true,
+              status_layanan: true,
+              waktu_go_live: true,
+            },
+            orderBy: { site_id: "asc" },
+          });
+
+    const csvContent = generatePopSiteCsvTemplate(existingSites);
 
     return new NextResponse(csvContent, {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": 'attachment; filename="template_import_pop_site.csv"',
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
       },
     });
   } catch (err: any) {
@@ -165,8 +229,7 @@ export async function POST(request: NextRequest) {
           if (row.nomor_order !== undefined) updateData.nomor_order = row.nomor_order;
 
           if (row.kontak_pic) {
-            const rawPhone = row.kontak_pic.trim();
-            updateData.kontak_pic = rawPhone.startsWith("[") ? rawPhone : JSON.stringify([rawPhone]);
+            updateData.kontak_pic = serializeKontakPic(row.kontak_pic);
           }
 
           const updatedSite = await prisma.popSite.update({
@@ -185,6 +248,8 @@ export async function POST(request: NextRequest) {
           };
 
           checkDiff("nama_pic", "Nama PIC", existingSite.nama_pic, updateData.nama_pic);
+          if (row.nama_perusahaan !== undefined) checkDiff("nama_perusahaan", "Nama Perusahaan", existingSite.nama_perusahaan, updateData.nama_perusahaan);
+          if (row.email_pic !== undefined) checkDiff("email_pic", "Email PIC", existingSite.email_pic, updateData.email_pic);
           if (row.kontak_pic) checkDiff("kontak_pic", "Nomor Kontak PIC", existingSite.kontak_pic, updateData.kontak_pic);
           if (row.alamat_instalasi !== undefined) checkDiff("alamat_instalasi", "Alamat Fisik Instalasi", existingSite.alamat_instalasi, updateData.alamat_instalasi);
           if (row.layanan_dedicated !== undefined) checkDiff("layanan_dedicated", "Kapasitas Layanan", existingSite.layanan_dedicated, updateData.layanan_dedicated);
@@ -238,11 +303,7 @@ export async function POST(request: NextRequest) {
         }
 
         // Format kontak PIC
-        let kontakJson = JSON.stringify(["-"]);
-        if (row.kontak_pic && row.kontak_pic.trim().length > 0) {
-          const rawPhone = row.kontak_pic.trim();
-          kontakJson = rawPhone.startsWith("[") ? rawPhone : JSON.stringify([rawPhone]);
-        }
+        const kontakJson = serializeKontakPic(row.kontak_pic, ["-"]);
 
         // Format waktu go live
         let goLiveDate = new Date();
@@ -289,9 +350,9 @@ export async function POST(request: NextRequest) {
               kategori_layanan: "POP Site",
               sub_layanan: null,
               nama_pic: row.nama_pic.trim(),
-              nama_perusahaan: null,
+              nama_perusahaan: row.nama_perusahaan?.trim() || null,
               kontak_pic: kontakJson,
-              email_pic: null,
+              email_pic: row.email_pic?.trim() || null,
               alamat_instalasi: row.alamat_instalasi?.trim() || null,
               layanan_dedicated: row.layanan_dedicated?.trim() || "100Mbps",
               vlan: row.vlan ? Number(row.vlan) : null,
@@ -318,8 +379,8 @@ export async function POST(request: NextRequest) {
               status: "Completed",
               nama_pic: site.nama_pic,
               kontak_pic: site.kontak_pic,
-              nama_perusahaan: null,
-              email_pic: null,
+              nama_perusahaan: site.nama_perusahaan,
+              email_pic: site.email_pic,
               alamat_instalasi: site.alamat_instalasi,
               layanan_dedicated: site.layanan_dedicated,
               vlan: site.vlan,
@@ -353,7 +414,13 @@ export async function POST(request: NextRequest) {
           const initialChanges = [
             { field: "site_id", label: "Site ID", old_value: "-", new_value: finalSiteId },
             { field: "nama_pic", label: "Nama PIC", old_value: "-", new_value: site.nama_pic },
+            ...(site.nama_perusahaan
+              ? [{ field: "nama_perusahaan", label: "Nama Perusahaan", old_value: "-", new_value: site.nama_perusahaan }]
+              : []),
             { field: "kontak_pic", label: "Nomor Kontak PIC", old_value: "-", new_value: row.kontak_pic?.trim() || "-" },
+            ...(site.email_pic
+              ? [{ field: "email_pic", label: "Email PIC", old_value: "-", new_value: site.email_pic }]
+              : []),
             { field: "alamat_instalasi", label: "Alamat Fisik Instalasi", old_value: "-", new_value: site.alamat_instalasi || "-" },
             { field: "layanan_dedicated", label: "Kapasitas Layanan", old_value: "-", new_value: site.layanan_dedicated || "-" },
             { field: "vlan", label: "VLAN ID", old_value: "-", new_value: site.vlan ? String(site.vlan) : "-" },

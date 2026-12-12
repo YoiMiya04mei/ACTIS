@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import {
   parseAndValidatePopSiteCsv,
-  generatePopSiteCsvTemplate,
+  downloadPopSiteCsvTemplateFromServer,
   PopSiteImportRow,
 } from "@/lib/popSiteImportService";
 import { useDialog } from "@/context/DialogContext";
@@ -61,25 +61,20 @@ export function ImportPopSiteModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   if (!isOpen) return null;
 
-  // Handle Download Template
-  const handleDownloadTemplate = () => {
+  // Handle Download Template (mengambil data POP Site eksisting dari server)
+  const handleDownloadTemplate = async () => {
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
     try {
-      const csv = generatePopSiteCsvTemplate();
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", "template_import_pop_site.csv");
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      // Fallback via server API
-      window.open("/api/pop-sites/import", "_blank");
+      await downloadPopSiteCsvTemplateFromServer();
+    } catch (e: any) {
+      void alertDialog(e?.message || "Gagal mengunduh template CSV POP Site.");
+    } finally {
+      setDownloadingTemplate(false);
     }
   };
 
@@ -220,7 +215,7 @@ export function ImportPopSiteModal({
                   Format File & Aturan Migrasi
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Kolom <span className="font-bold text-emerald-700 dark:text-emerald-300">Nama PIC</span> wajib diisi. Kolom <span className="font-semibold text-slate-700 dark:text-slate-300">Site ID</span> opsional (akan otomatis di-generate berurutan jika kosong). Jika <span className="font-semibold text-slate-700 dark:text-slate-300">IP Public</span> diisi, monitoring ICMP Ping otomatis dibuatkan.
+                  Template CSV sudah berisi <span className="font-bold text-emerald-700 dark:text-emerald-300">seluruh data POP Site eksisting</span> (termasuk Perusahaan, Backhaul, SID, VLAN, &amp; IP Public). Untuk memperbarui data lama, ubah baris lalu pilih mode <span className="font-semibold text-slate-700 dark:text-slate-300">Update</span>; untuk menambah site baru, kosongkan <span className="font-semibold text-slate-700 dark:text-slate-300">Site ID</span> (kolom <span className="font-bold text-emerald-700 dark:text-emerald-300">Nama PIC</span> wajib diisi).
                 </p>
               </div>
             </div>
@@ -228,9 +223,14 @@ export function ImportPopSiteModal({
             <button
               type="button"
               onClick={handleDownloadTemplate}
-              className="inline-flex items-center px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold shadow-sm transition shrink-0"
+              disabled={downloadingTemplate}
+              className="inline-flex items-center px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold shadow-sm transition shrink-0 disabled:opacity-60 cursor-pointer"
             >
-              <Download className="w-4 h-4 mr-1.5 text-emerald-600" />
+              {downloadingTemplate ? (
+                <RefreshCw className="w-4 h-4 mr-1.5 text-emerald-600 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4 mr-1.5 text-emerald-600" />
+              )}
               Unduh Template CSV
             </button>
           </div>
@@ -485,7 +485,7 @@ export function ImportPopSiteModal({
                             <th className="py-2.5 px-3">Layanan</th>
                             <th className="py-2.5 px-3">VLAN</th>
                             <th className="py-2.5 px-3">IP Public</th>
-                            <th className="py-2.5 px-3">Server / BRAS</th>
+                            <th className="py-2.5 px-3">Server / Backhaul</th>
                             <th className="py-2.5 px-3">Status Layanan</th>
                           </tr>
                         </thead>
@@ -533,6 +533,11 @@ export function ImportPopSiteModal({
                                     </span>
                                   )}
                                 </div>
+                                {row.nama_perusahaan && (
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {row.nama_perusahaan}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2 px-3 font-semibold text-slate-700 dark:text-slate-300">
                                 {row.layanan_dedicated || "100Mbps"}
@@ -561,7 +566,12 @@ export function ImportPopSiteModal({
                                 )}
                               </td>
                               <td className="py-2 px-3 text-slate-600 dark:text-slate-400">
-                                {row.server || "CIANJUR (GEKBRONG)"}
+                                <div>{row.server || "CIANJUR (GEKBRONG)"}</div>
+                                {row.backhaul && (
+                                  <div className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                                    BH: {row.backhaul}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2 px-3">
                                 <span

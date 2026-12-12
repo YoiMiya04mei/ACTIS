@@ -56,7 +56,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ImportPopSiteModal } from "@/components/ImportPopSiteModal";
-import { generatePopSiteCsvTemplate } from "@/lib/popSiteImportService";
+import { downloadPopSiteCsvTemplateFromServer } from "@/lib/popSiteImportService";
 
 interface TestItem {
   id: string;
@@ -214,22 +214,18 @@ export default function PopSitesListPage() {
 
   // Import POP Site Modal State
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
-  // Download Template Helper
-  const handleDownloadTemplate = () => {
+  // Download Template Helper (mengambil template CSV beserta data POP Site eksisting dari server)
+  const handleDownloadTemplate = async () => {
+    if (downloadingTemplate) return;
+    setDownloadingTemplate(true);
     try {
-      const csv = generatePopSiteCsvTemplate();
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", "template_import_pop_site.csv");
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      window.open("/api/pop-sites/import", "_blank");
+      await downloadPopSiteCsvTemplateFromServer();
+    } catch (e: any) {
+      void alertDialog(e?.message || "Gagal mengunduh template CSV POP Site.");
+    } finally {
+      setDownloadingTemplate(false);
     }
   };
 
@@ -615,10 +611,15 @@ export default function PopSitesListPage() {
           <button
             type="button"
             onClick={handleDownloadTemplate}
-            className="inline-flex items-center px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 font-bold text-xs shadow-sm transition hover:scale-[1.02]"
-            title="Unduh Template CSV untuk Migrasi Data POP Site"
+            disabled={downloadingTemplate}
+            className="inline-flex items-center px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 font-bold text-xs shadow-sm transition hover:scale-[1.02] disabled:opacity-60 disabled:cursor-wait cursor-pointer"
+            title="Unduh Template CSV terisi data POP Site eksisting untuk Migrasi/Update"
           >
-            <Download className="w-4 h-4 mr-1.5 text-emerald-600 dark:text-emerald-400" />
+            {downloadingTemplate ? (
+              <RefreshCw className="w-4 h-4 mr-1.5 text-emerald-600 dark:text-emerald-400 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4 mr-1.5 text-emerald-600 dark:text-emerald-400" />
+            )}
             Unduh Template
           </button>
 

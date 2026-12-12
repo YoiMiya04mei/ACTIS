@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.66",
+      "date": "2026-12-12T10:23:32+07:00",
+      "title": "Pembaruan Template Import POP Site dengan Data Eksisting",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Perbarui endpoint GET /api/pop-sites/import dan tombol Unduh Template POP Site agar otomatis mengisi CSV dengan seluruh data POP Site eksisting saat ini beserta kolom Nama Perusahaan, Email PIC, dan Backhaul"
+        },
+        {
+          "type": "fix",
+          "text": "Lengkapi penyimpanan Nama Perusahaan dan Email PIC pada mode tambah baru POST /api/pop-sites/import, normalisasi multi-kontak PIC, dukungan status Maintenance, serta validasi IP Public ber-CIDR"
+        }
+      ]
+    },
+    {
       "version": "1.2.65",
       "date": "2026-12-12T09:46:44+07:00",
       "title": "Pop-up Ringkasan Data Penting Site di Backhaul Telkom",
