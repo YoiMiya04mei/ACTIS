@@ -92,6 +92,67 @@ export function isTelkomOrMetronexiaInfra(infrastruktur?: string | null): boolea
   return val.includes("metronexia") || val.includes("telkom");
 }
 
+export type BackhaulServiceCategory =
+  | "pop_site"
+  | "localloop"
+  | "enterprise_dedicated"
+  | "other";
+
+/**
+ * Mengklasifikasikan layanan ke salah satu dari 3 kategori utama pengguna bandwidth Backhaul Telkom.
+ */
+export function classifyBackhaulServiceCategory(
+  kategoriLayanan?: string | null,
+  subLayanan?: string | null
+): BackhaulServiceCategory {
+  const kat = (kategoriLayanan || "").trim().toLowerCase();
+  const sub = (subLayanan || "").trim().toLowerCase();
+  if (kat === "enterprise") {
+    if (sub === "localloop" || sub === "local loop") return "localloop";
+    if (sub === "enterprise dedicated") return "enterprise_dedicated";
+    return "other";
+  }
+  return "pop_site";
+}
+
+/**
+ * Mengambil nilai bandwidth dalam Mbps untuk site/order berdasarkan kategorinya.
+ * LocalLoop memakai `kapasitas_layanan` (fallback ke `layanan_dedicated`), sedangkan POP Site & Enterprise Dedicated memakai `layanan_dedicated`.
+ */
+export function extractServiceBandwidthMbps(record: {
+  kategori_layanan?: string | null;
+  sub_layanan?: string | null;
+  layanan_dedicated?: string | null;
+  kapasitas_layanan?: string | null;
+}): { label: string; mbps: number } {
+  const category = classifyBackhaulServiceCategory(
+    record.kategori_layanan,
+    record.sub_layanan
+  );
+  const rawLabel =
+    category === "localloop"
+      ? record.kapasitas_layanan || record.layanan_dedicated || ""
+      : record.layanan_dedicated || record.kapasitas_layanan || "";
+  const trimmed = String(rawLabel).trim();
+  return {
+    label: trimmed || "-",
+    mbps: parseBandwidthToMbps(trimmed),
+  };
+}
+
+/**
+ * Memformat nilai Mbps ke tampilan ringkas Mbps / Gbps yang mudah dibaca NOC.
+ */
+export function formatBandwidthMbps(mbps: number): string {
+  if (!Number.isFinite(mbps) || mbps <= 0) return "0 Mbps";
+  const rounded = Math.round(mbps * 100) / 100;
+  if (rounded >= 1000) {
+    const gbps = Math.round((rounded / 1000) * 100) / 100;
+    return `${gbps.toLocaleString("id-ID")} Gbps (${rounded.toLocaleString("id-ID")} Mbps)`;
+  }
+  return `${rounded.toLocaleString("id-ID")} Mbps`;
+}
+
 /**
  * Parse JSON string array from system_settings or localStorage cleanly while deduplicating empty values.
  */

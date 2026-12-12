@@ -1,10 +1,15 @@
 import { prisma } from "@/lib/prisma";
+import {
+  formatBandwidthMbps,
+  getBackhaulTelkomOverview,
+} from "@/lib/backhaulTelkomStore";
 
 export type NotificationCategory =
   | "icmp"
   | "ticket"
   | "site"
   | "backup"
+  | "backhaul"
   | "sync"
   | "security";
 
@@ -357,6 +362,33 @@ async function fetchSecurityNotifications(): Promise<Omit<AppNotificationItem, "
   }
 }
 
+async function fetchBackhaulCapacityNotifications(): Promise<
+  Omit<AppNotificationItem, "read">[]
+> {
+  try {
+    const overview = await getBackhaulTelkomOverview();
+    return overview.alerts.map((alert) => ({
+      id: `backhaul-cap:${alert.id}`,
+      category: "backhaul" as const,
+      severity: alert.severity === "critical" ? ("critical" as const) : ("warning" as const),
+      title: alert.title,
+      badge:
+        alert.utilizationPct >= 100
+          ? "Kapasitas Penuh"
+          : alert.severity === "critical"
+          ? "Utilisasi Kritis"
+          : "Warning Utilisasi",
+      subtitle: `Terpakai ${formatBandwidthMbps(alert.usedMbps)} dari ${formatBandwidthMbps(
+        alert.capacityMbps
+      )} (${alert.utilizationPct}% • Min. Warning ${alert.thresholdPct}%)`,
+      timestamp: alert.timestamp,
+      href: "/backhaul-telkom",
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function getUserNotifications(userKey: string, role: string): Promise<{
   notifications: AppNotificationItem[];
   unreadCount: number;
@@ -365,16 +397,25 @@ export async function getUserNotifications(userKey: string, role: string): Promi
   const isNocOrAdmin = role === "admin" || role === "noc_engineer";
   const isAdmin = role === "admin";
 
-  const [readState, icmpItems, orderItems, siteItems, backupItems, syncItems, secItems] =
-    await Promise.all([
-      getNotificationReadState(userKey),
-      fetchIcmpDownNotifications(),
-      fetchOrderNotifications(),
-      fetchIsolirSiteNotifications(),
-      isNocOrAdmin ? fetchBackupNotifications() : Promise.resolve([]),
-      isNocOrAdmin ? fetchSheetsSyncNotifications() : Promise.resolve([]),
-      isAdmin ? fetchSecurityNotifications() : Promise.resolve([]),
-    ]);
+  const [
+    readState,
+    icmpItems,
+    orderItems,
+    siteItems,
+    backupItems,
+    backhaulItems,
+    syncItems,
+    secItems,
+  ] = await Promise.all([
+    getNotificationReadState(userKey),
+    fetchIcmpDownNotifications(),
+    fetchOrderNotifications(),
+    fetchIsolirSiteNotifications(),
+    isNocOrAdmin ? fetchBackupNotifications() : Promise.resolve([]),
+    isNocOrAdmin ? fetchBackhaulCapacityNotifications() : Promise.resolve([]),
+    isNocOrAdmin ? fetchSheetsSyncNotifications() : Promise.resolve([]),
+    isAdmin ? fetchSecurityNotifications() : Promise.resolve([]),
+  ]);
 
   const readSet = new Set(readState.readIds);
   const readAllBeforeMs = readState.readAllBefore
@@ -386,6 +427,7 @@ export async function getUserNotifications(userKey: string, role: string): Promi
     ...orderItems,
     ...siteItems,
     ...backupItems,
+    ...backhaulItems,
     ...syncItems,
     ...secItems,
   ]

@@ -48,7 +48,10 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { MetronexiaConfigSection } from "@/components/MetronexiaConfigSection";
+import {
+  MetronexiaConfigSection,
+  type BackhaulOptionCapacityStatus,
+} from "@/components/MetronexiaConfigSection";
 import { VlanAvailabilityHint } from "@/components/VlanAvailabilityHint";
 import {
   DEDICATED_SERVICE_OPTIONS,
@@ -321,8 +324,18 @@ export default function NewOrderPage() {
     }
   };
 
-  // Backhaul Options State (diambil langsung dari sub-menu Backhaul Telkom)
+  // Backhaul Options & Capacity Warning State (diambil langsung dari sub-menu Backhaul Telkom)
   const [backhaulOptions, setBackhaulOptions] = useState<string[]>(DEFAULT_BACKHAUL_OPTIONS);
+  const [backhaulCapacityMap, setBackhaulCapacityMap] = useState<
+    Record<string, BackhaulOptionCapacityStatus>
+  >({});
+  const [globalBackhaulAlert, setGlobalBackhaulAlert] = useState<{
+    severity: "warning" | "critical";
+    usedMbps: number;
+    capacityMbps: number;
+    utilizationPct: number;
+    thresholdPct: number;
+  } | null>(null);
 
   useEffect(() => {
     const loadBackhauls = async () => {
@@ -338,6 +351,30 @@ export default function NewOrderPage() {
           setBackhaulEntDedicated((prev) =>
             prev && remoteList.includes(prev) ? prev : remoteList[0] || ""
           );
+
+          if (Array.isArray(json.data.items)) {
+            const capMap: Record<string, BackhaulOptionCapacityStatus> = {};
+            for (const item of json.data.items) {
+              if (!item?.name) continue;
+              capMap[item.name] = {
+                name: item.name,
+                usedMbps: item.bandwidth?.totalUsedMbps ?? 0,
+                capacityMbps: item.capacityMbps ?? 0,
+                utilizationPct: item.utilizationPct ?? null,
+                warningThresholdPct: item.warningThresholdPct ?? 80,
+                alertStatus: item.alertStatus || "unconfigured",
+              };
+            }
+            setBackhaulCapacityMap(capMap);
+          }
+
+          if (Array.isArray(json.data.alerts)) {
+            const totalAlert = json.data.alerts.find(
+              (a: { scope?: string }) => a?.scope === "global"
+            );
+            setGlobalBackhaulAlert(totalAlert || null);
+          }
+
           try {
             localStorage.setItem("actis_backhaul_options", JSON.stringify(remoteList));
           } catch {
@@ -1316,6 +1353,8 @@ export default function NewOrderPage() {
                 backhaul={backhaul}
                 onBackhaulChange={setBackhaul}
                 backhaulOptions={backhaulOptions}
+                backhaulCapacityMap={backhaulCapacityMap}
+                globalCapacityAlert={globalBackhaulAlert}
                 canManageBackhaulMenu={canManageBackhaulMenu}
                 sid={sid}
                 onSidChange={setSid}
@@ -1711,6 +1750,8 @@ export default function NewOrderPage() {
                   backhaul={backhaul}
                   onBackhaulChange={setBackhaul}
                   backhaulOptions={backhaulOptions}
+                  backhaulCapacityMap={backhaulCapacityMap}
+                  globalCapacityAlert={globalBackhaulAlert}
                   canManageBackhaulMenu={canManageBackhaulMenu}
                   sid={sid}
                   onSidChange={setSid}
@@ -2881,6 +2922,8 @@ export default function NewOrderPage() {
                   backhaul={backhaulEntDedicated}
                   onBackhaulChange={setBackhaulEntDedicated}
                   backhaulOptions={backhaulOptions}
+                  backhaulCapacityMap={backhaulCapacityMap}
+                  globalCapacityAlert={globalBackhaulAlert}
                   canManageBackhaulMenu={canManageBackhaulMenu}
                   sid={sidEntDedicated}
                   onSidChange={setSidEntDedicated}

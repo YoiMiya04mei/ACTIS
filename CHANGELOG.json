@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.64",
+      "date": "2026-12-12T09:11:01+07:00",
+      "title": "Manajemen Kapasitas Total, Bandwidth Layanan, & Notif Warning Backhaul Telkom",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan manajemen bandwidth POP Site, LocalLoop, dan Enterprise Dedicated langsung di menu Backhaul Telkom (/backhaul-telkom) lengkap dengan audit log perubahan"
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan pengaturan kapasitas total Backhaul Telkom maupun kapasitas per-link beserta batas minimum threshold warning (%) & kritis (%)"
+        },
+        {
+          "type": "feat",
+          "text": "Integrasikan notifikasi warning otomatis ke banner halaman, Lonceng Notifikasi ACTIS (/api/notifications), dan peringatan saat registrasi tiket baru ketika utilisasi mencapai batas minimum"
+        }
+      ]
+    },
+    {
       "version": "1.2.63",
       "date": "2026-12-11T17:07:43+07:00",
       "title": "Sub-Menu Backhaul Telkom di Bawah ICMP Ping Monitor",

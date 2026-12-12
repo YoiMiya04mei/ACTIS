@@ -2,8 +2,18 @@
 
 import React from "react";
 import Link from "next/link";
-import { ExternalLink, Network, Server } from "lucide-react";
+import { AlertTriangle, ExternalLink, Network, Server } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { formatBandwidthMbps } from "@/lib/ticketUtils";
+
+export interface BackhaulOptionCapacityStatus {
+  name: string;
+  usedMbps: number;
+  capacityMbps: number;
+  utilizationPct: number | null;
+  warningThresholdPct: number;
+  alertStatus: "unconfigured" | "normal" | "warning" | "critical";
+}
 
 interface MetronexiaConfigSectionProps {
   accent?: "indigo" | "emerald";
@@ -11,6 +21,14 @@ interface MetronexiaConfigSectionProps {
   backhaul: string;
   onBackhaulChange: (val: string) => void;
   backhaulOptions: string[];
+  backhaulCapacityMap?: Record<string, BackhaulOptionCapacityStatus>;
+  globalCapacityAlert?: {
+    severity: "warning" | "critical";
+    usedMbps: number;
+    capacityMbps: number;
+    utilizationPct: number;
+    thresholdPct: number;
+  } | null;
   canManageBackhaulMenu?: boolean;
   sid: string;
   onSidChange: (val: string) => void;
@@ -22,7 +40,7 @@ interface MetronexiaConfigSectionProps {
 
 /**
  * Reusable conditional form block for METRONEXIA / TELKOM infrastructure fields (Backhaul, SID, AO, No. Order).
- * Pilihan Backhaul sepenuhnya diambil dari sub-menu Backhaul Telkom (/backhaul-telkom).
+ * Pilihan Backhaul sepenuhnya diambil dari sub-menu Backhaul Telkom (/backhaul-telkom) beserta peringatan kapasitas.
  */
 export function MetronexiaConfigSection({
   accent = "indigo",
@@ -30,6 +48,8 @@ export function MetronexiaConfigSection({
   backhaul,
   onBackhaulChange,
   backhaulOptions,
+  backhaulCapacityMap,
+  globalCapacityAlert,
   canManageBackhaulMenu = false,
   sid,
   onSidChange,
@@ -53,11 +73,34 @@ export function MetronexiaConfigSection({
   const noteClass = isEmerald ? "text-[11px] text-emerald-700" : "text-[11px] text-indigo-700";
   const cleanLabel = infraLabel.trim() || "METRONEXIA";
 
+  const selectedStat = backhaul ? backhaulCapacityMap?.[backhaul] : undefined;
+  const isItemAlert =
+    selectedStat &&
+    (selectedStat.alertStatus === "warning" || selectedStat.alertStatus === "critical");
+
   return (
     <div className={`${boxClass} border rounded-2xl p-6 space-y-4 animate-fadeIn`}>
-      <div className={`flex items-center space-x-2 ${titleClass} font-bold`}>
-        <Network className={iconClass} />
-        <h3 className="text-sm">Konfigurasi Khusus Infrastruktur {cleanLabel}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={`flex items-center space-x-2 ${titleClass} font-bold`}>
+          <Network className={iconClass} />
+          <h3 className="text-sm">Konfigurasi Khusus Infrastruktur {cleanLabel}</h3>
+        </div>
+
+        {globalCapacityAlert && (
+          <div
+            className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
+              globalCapacityAlert.severity === "critical"
+                ? "bg-rose-100 text-rose-800 border-rose-300"
+                : "bg-amber-100 text-amber-800 border-amber-300"
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Warning Total Backhaul: {globalCapacityAlert.utilizationPct}% (Min.{" "}
+              {globalCapacityAlert.thresholdPct}%)
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -90,6 +133,24 @@ export function MetronexiaConfigSection({
             allowCreate={false}
             allowDelete={false}
           />
+          {selectedStat && selectedStat.capacityMbps > 0 && (
+            <p
+              className={`text-[10px] font-bold mt-1 flex items-center gap-1 ${
+                selectedStat.alertStatus === "critical"
+                  ? "text-rose-600"
+                  : selectedStat.alertStatus === "warning"
+                  ? "text-amber-700"
+                  : "text-emerald-700"
+              }`}
+            >
+              {isItemAlert && <AlertTriangle className="w-3 h-3 shrink-0" />}
+              <span>
+                Utilisasi {selectedStat.name}: {selectedStat.utilizationPct}% (
+                {formatBandwidthMbps(selectedStat.usedMbps)} /{" "}
+                {formatBandwidthMbps(selectedStat.capacityMbps)})
+              </span>
+            </p>
+          )}
           <p className="text-[10px] text-slate-500 mt-1 flex flex-wrap items-center gap-1">
             <span>Pilihan diambil dari sub-menu Backhaul Telkom.</span>
             {canManageBackhaulMenu && (
@@ -150,7 +211,7 @@ export function MetronexiaConfigSection({
       </div>
 
       <p className={noteClass}>
-        Data Backhaul, SID, AO, dan No. Order khusus {cleanLabel} wajib diisi untuk koordinasi aktivasi link &amp; cross-connect antar NOC. Addition/hapus pilihan Backhaul dikelola melalui menu <strong>Backhaul Telkom</strong>.
+        Data Backhaul, SID, AO, dan No. Order khusus {cleanLabel} wajib diisi untuk koordinasi aktivasi link &amp; cross-connect antar NOC. Penambahan/penghapusan pilihan Backhaul dikelola melalui menu <strong>Backhaul Telkom</strong>.
       </p>
     </div>
   );

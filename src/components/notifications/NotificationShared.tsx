@@ -93,6 +93,16 @@ export function renderNotificationIcon(
     wrapperClass =
       "bg-amber-100/80 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400";
     icon = <FileSpreadsheet className="w-5 h-5" />;
+  } else if (category === "backhaul") {
+    if (severity === "critical") {
+      wrapperClass =
+        "bg-rose-100/80 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400";
+      icon = <AlertOctagon className="w-5 h-5" />;
+    } else {
+      wrapperClass =
+        "bg-amber-100/80 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400";
+      icon = <AlertTriangle className="w-5 h-5" />;
+    }
   } else if (category === "security") {
     wrapperClass =
       "bg-amber-100/80 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400";
