@@ -143,11 +143,19 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         let nextAllowed: MenuAccessKey[] | null = null;
         if (json?.success && Array.isArray(json.myAllowedMenus)) {
           nextAllowed = json.myAllowedMenus as MenuAccessKey[];
-          setAllowedMenus(nextAllowed);
+          setAllowedMenus((prev) =>
+            prev.length === nextAllowed!.length &&
+            prev.every((menu, idx) => menu === nextAllowed![idx])
+              ? prev
+              : nextAllowed!
+          );
           if (Array.isArray(json.rolesList) && json.rolesList.length > 0) {
-            setRoleLevels(json.rolesList as ActisRoleDefinition[]);
+            const nextRoles = json.rolesList as ActisRoleDefinition[];
+            setRoleLevels((prev) =>
+              JSON.stringify(prev) === JSON.stringify(nextRoles) ? prev : nextRoles
+            );
           }
-          setAccessLevelsLoaded(true);
+          setAccessLevelsLoaded((prev) => (prev ? prev : true));
         }
         if (opts?.broadcast && typeof BroadcastChannel !== "undefined") {
           try {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, FilePlus2, Sliders } from "lucide-react";
@@ -60,34 +60,48 @@ export default function DocumentHistoryRoute() {
     loadTemplates();
   });
 
-  const addToast = (type: ToastMessage["type"], title: string, message?: string) => {
-    const id = Date.now().toString() + Math.random().toString(36).substring(2, 6);
-    setToasts((prev) => [...prev, { id, type, title, message }]);
-  };
+  const addToast = useCallback(
+    (type: ToastMessage["type"], title: string, message?: string) => {
+      const id = Date.now().toString() + Math.random().toString(36).substring(2, 6);
+      setToasts((prev) => [...prev, { id, type, title, message }]);
+    },
+    []
+  );
 
-  const removeToast = (id: string) => {
+  const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  }, []);
 
-  const toolUser = currentUser
-    ? {
-        id: currentUser.id,
-        username: currentUser.username || currentUser.email.split("@")[0],
-        name: currentUser.nama,
-        role: "admin" as const,
-        position: currentUser.role,
-        avatarColor: "from-blue-600 to-indigo-600",
-        createdAt: new Date().toISOString(),
-      }
-    : {
-        id: "default-admin",
-        username: "admin",
-        name: "Admin NOC",
-        role: "admin" as const,
-        position: "admin",
-        avatarColor: "from-blue-600 to-indigo-600",
-        createdAt: new Date().toISOString(),
-      };
+  const toolUser = useMemo(
+    () =>
+      currentUser
+        ? {
+            id: currentUser.id,
+            username: currentUser.username || currentUser.email.split("@")[0],
+            name: currentUser.nama,
+            role: "admin" as const,
+            position: currentUser.role,
+            avatarColor: "from-blue-600 to-indigo-600",
+            createdAt: currentUser.created_at || "2026-01-01T00:00:00.000Z",
+          }
+        : {
+            id: "default-admin",
+            username: "admin",
+            name: "Admin NOC",
+            role: "admin" as const,
+            position: "admin",
+            avatarColor: "from-blue-600 to-indigo-600",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+    [
+      currentUser?.id,
+      currentUser?.username,
+      currentUser?.email,
+      currentUser?.nama,
+      currentUser?.role,
+      currentUser?.created_at,
+    ]
+  );
 
   return (
     <div className="space-y-4 animate-fadeIn">

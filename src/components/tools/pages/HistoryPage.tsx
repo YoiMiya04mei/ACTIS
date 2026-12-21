@@ -1,6 +1,13 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSharedDocumentSync } from '@/hooks/useSharedDocumentSync';
 import { SHARED_DOCUMENT_KEYS } from '@/lib/sharedDocumentKeys';
+import { PageSizeSelector, PaginationNavigator } from '@/components/Pagination';
+import {
+  buildDocsSignature,
+  getArchiveDocKey,
+  paginateArchiveItems,
+  type ArchiveDocFingerprintInput,
+} from '@/utils/historyArchiveUtils';
 import {
   Search,
   Eye,
@@ -26,6 +33,11 @@ import {
   FileSpreadsheet,
   History,
   Mail,
+  RefreshCw,
+  CheckSquare,
+  LayoutGrid,
+  List,
+  ExternalLink,
 } from 'lucide-react';
 import {
   SendDocumentEmailModal,
@@ -154,6 +166,14 @@ function normalizeDocEditMeta(doc: {
   };
 }
 
+function setDocsIfChanged<T extends ArchiveDocFingerprintInput>(
+  setter: React.Dispatch<React.SetStateAction<T[]>>,
+  nextDocs: T[]
+): void {
+  const nextSig = buildDocsSignature(nextDocs);
+  setter((prev) => (buildDocsSignature(prev) === nextSig ? prev : nextDocs));
+}
+
 interface HistoryPageProps {
   template: RFOTemplate;
   suratTugasTemplate?: SuratTugasTemplate;
@@ -213,7 +233,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [suratLemburList, setSuratLemburList] = useState<SuratPerintahLemburDocument[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  // Filters & Search
+  // Filters, Search, View Mode & Pagination
   const [typeFilter, setTypeFilter] = useState<'all' | UnifiedDocType>(
     initialTypeFilter
   );
@@ -221,6 +241,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [filterDate, setFilterDate] = useState<string>('');
   const [filterCreator, setFilterCreator] = useState<string>('');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest'>('newest');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [selectedDocKeys, setSelectedDocKeys] = useState<string[]>([]);
+  const [copiedDocNumbers, setCopiedDocNumbers] = useState<boolean>(false);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
 
   // Preview Modals
   const [selectedRFO, setSelectedRFO] = useState<RFODocument | null>(null);
@@ -404,34 +430,69 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   // Permissions based on currentUser
   const canDelete = currentUser ? authService.hasPermission(currentUser.role, 'canDeleteRFO') : false;
 
-  const loadAllDocuments = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setLoading(true);
-    try {
-      const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs, kasDocs, splDocs] = await Promise.all([
-        storageService.getAllRFOs().catch(() => []),
-        suratTugasStorage.getAllSuratTugas().catch(() => []),
-        beritaAcaraStorage.getAllBeritaAcara().catch(() => []),
-        permitBarangStorage.getAllPermitBarang().catch(() => []),
-        bankPaymentVoucherStorage.getAllVouchers().catch(() => []),
-        kasFinanceStorage.getAllKas().catch(() => []),
-        suratPerintahLemburStorage.getAllSpl().catch(() => []),
-      ]);
-      setRfos(rfoDocs);
-      setSuratTugasList(stDocs);
-      setBeritaAcaraList(baDocs);
-      setPermitBarangList(pmDocs);
-      setBankVoucherList(bpvDocs);
-      setKasFinanceList(kasDocs);
-      setSuratLemburList(splDocs);
-    } catch (e) {
-      console.error('Failed to load documents:', e);
-      if (!opts?.silent) {
-        addToast('error', 'Gagal Memuat Data', 'Tidak dapat mengambil arsip dokumen.');
+  const addToastRef = useRef(addToast);
+  addToastRef.current = addToast;
+  const hasLoadedOnceRef = useRef(false);
+  const loadInflightRef = useRef<Promise<void> | null>(null);
+
+  const loadAllDocuments = useCallback(
+    async (opts?: { silent?: boolean; manual?: boolean }) => {
+      if (loadInflightRef.current) {
+        return loadInflightRef.current;
       }
-    } finally {
-      if (!opts?.silent) setLoading(false);
-    }
-  }, [addToast]);
+
+      const showInitialSpinner = !opts?.silent && !hasLoadedOnceRef.current;
+      if (showInitialSpinner) {
+        setLoading(true);
+      }
+      if (opts?.manual) {
+        setRefreshing(true);
+      }
+
+      const run = async () => {
+        try {
+          const [rfoDocs, stDocs, baDocs, pmDocs, bpvDocs, kasDocs, splDocs] =
+            await Promise.all([
+              storageService.getAllRFOs().catch(() => []),
+              suratTugasStorage.getAllSuratTugas().catch(() => []),
+              beritaAcaraStorage.getAllBeritaAcara().catch(() => []),
+              permitBarangStorage.getAllPermitBarang().catch(() => []),
+              bankPaymentVoucherStorage.getAllVouchers().catch(() => []),
+              kasFinanceStorage.getAllKas().catch(() => []),
+              suratPerintahLemburStorage.getAllSpl().catch(() => []),
+            ]);
+          setDocsIfChanged(setRfos, rfoDocs);
+          setDocsIfChanged(setSuratTugasList, stDocs);
+          setDocsIfChanged(setBeritaAcaraList, baDocs);
+          setDocsIfChanged(setPermitBarangList, pmDocs);
+          setDocsIfChanged(setBankVoucherList, bpvDocs);
+          setDocsIfChanged(setKasFinanceList, kasDocs);
+          setDocsIfChanged(setSuratLemburList, splDocs);
+          hasLoadedOnceRef.current = true;
+        } catch (e) {
+          console.error('Failed to load documents:', e);
+          if (!opts?.silent) {
+            addToastRef.current?.(
+              'error',
+              'Gagal Memuat Data',
+              'Tidak dapat mengambil arsip dokumen.'
+            );
+          }
+        } finally {
+          setLoading(false);
+          if (opts?.manual) {
+            setRefreshing(false);
+          }
+          loadInflightRef.current = null;
+        }
+      };
+
+      const promise = run();
+      loadInflightRef.current = promise;
+      return promise;
+    },
+    []
+  );
 
   useEffect(() => {
     loadAllDocuments();
@@ -704,6 +765,68 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       return true;
     });
   }, [unifiedItems, typeFilter, searchQuery, filterDate, filterCreator]);
+
+  // Reset to page 1 when filters or page size change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [typeFilter, searchQuery, filterDate, filterCreator, sortBy, pageSize]);
+
+  const { pageItems: paginatedList, totalPages, safeCurrentPage } = useMemo(
+    () => paginateArchiveItems(filteredList, currentPage, pageSize),
+    [filteredList, currentPage, pageSize]
+  );
+
+  // Multi-select state scoped cleanly to active items
+  const selectedKeySet = useMemo(() => new Set(selectedDocKeys), [selectedDocKeys]);
+  const selectedItems = useMemo(
+    () => unifiedItems.filter((item) => selectedKeySet.has(getArchiveDocKey(item.type, item.id))),
+    [unifiedItems, selectedKeySet]
+  );
+
+  const isAllCurrentPageSelected = useMemo(() => {
+    if (paginatedList.length === 0) return false;
+    return paginatedList.every((item) =>
+      selectedKeySet.has(getArchiveDocKey(item.type, item.id))
+    );
+  }, [paginatedList, selectedKeySet]);
+
+  const isSomeCurrentPageSelected = useMemo(() => {
+    return paginatedList.some((item) =>
+      selectedKeySet.has(getArchiveDocKey(item.type, item.id))
+    );
+  }, [paginatedList, selectedKeySet]);
+
+  const handleToggleSelectDoc = (docKey: string) => {
+    setSelectedDocKeys((prev) =>
+      prev.includes(docKey) ? prev.filter((k) => k !== docKey) : [...prev, docKey]
+    );
+  };
+
+  const handleToggleSelectAllCurrentPage = () => {
+    const pageKeys = paginatedList.map((item) => getArchiveDocKey(item.type, item.id));
+    if (isAllCurrentPageSelected) {
+      const pageSet = new Set(pageKeys);
+      setSelectedDocKeys((prev) => prev.filter((k) => !pageSet.has(k)));
+    } else {
+      setSelectedDocKeys((prev) => Array.from(new Set([...prev, ...pageKeys])));
+    }
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedDocKeys(filteredList.map((item) => getArchiveDocKey(item.type, item.id)));
+  };
+
+  const handleCopySelectedDocNumbers = async () => {
+    if (selectedItems.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(selectedItems.map((item) => item.number).join(', '));
+      setCopiedDocNumbers(true);
+      setTimeout(() => setCopiedDocNumbers(false), 2000);
+      addToast('success', 'Nomor Dokumen Disalin', `${selectedItems.length} nomor dokumen berhasil disalin.`);
+    } catch {
+      addToast('error', 'Gagal', 'Izin clipboard browser ditolak.');
+    }
+  };
 
   // Document Counts
   const counts = useMemo(() => {
@@ -1033,40 +1156,67 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
+  const buildItemWhatsAppText = (item: UnifiedDocumentItem): string => {
+    if (item.type === 'rfo' && item.rawRFO) {
+      return RFOService.generateWhatsAppText(item.rawRFO, template);
+    }
+    if (item.type === 'surat-tugas' && item.rawSuratTugas) {
+      return generateSuratTugasWhatsAppText(
+        item.rawSuratTugas,
+        suratTugasTemplate?.companyName || template.companyName
+      );
+    }
+    if (item.type === 'berita-acara' && item.rawBeritaAcara) {
+      return generateBeritaAcaraWhatsAppText(
+        item.rawBeritaAcara,
+        beritaAcaraTemplate?.companyName || template.companyName
+      );
+    }
+    if (item.type === 'permit-barang' && item.rawPermitBarang) {
+      return generatePermitBarangWhatsAppText(
+        item.rawPermitBarang,
+        permitBarangTemplate?.companyName || template.companyName
+      );
+    }
+    if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
+      return generateBankPaymentVoucherWhatsAppText(item.rawBankPaymentVoucher);
+    }
+    if (item.type === 'kas-finance' && item.rawKasFinance) {
+      return generateKasFinanceWhatsAppText(item.rawKasFinance);
+    }
+    if (item.type === 'surat-lembur' && item.rawSuratLembur) {
+      return generateSuratPerintahLemburWhatsAppText(item.rawSuratLembur);
+    }
+    return '';
+  };
+
   // 3. WhatsApp Copy
   const handleCopyWhatsApp = async (item: UnifiedDocumentItem) => {
     try {
-      let text = '';
-      if (item.type === 'rfo' && item.rawRFO) {
-        text = RFOService.generateWhatsAppText(item.rawRFO, template);
-      } else if (item.type === 'surat-tugas' && item.rawSuratTugas) {
-        text = generateSuratTugasWhatsAppText(
-          item.rawSuratTugas,
-          suratTugasTemplate?.companyName || template.companyName
-        );
-      } else if (item.type === 'berita-acara' && item.rawBeritaAcara) {
-        text = generateBeritaAcaraWhatsAppText(
-          item.rawBeritaAcara,
-          beritaAcaraTemplate?.companyName || template.companyName
-        );
-      } else if (item.type === 'permit-barang' && item.rawPermitBarang) {
-        text = generatePermitBarangWhatsAppText(
-          item.rawPermitBarang,
-          permitBarangTemplate?.companyName || template.companyName
-        );
-      } else if (item.type === 'bank-voucher' && item.rawBankPaymentVoucher) {
-        text = generateBankPaymentVoucherWhatsAppText(item.rawBankPaymentVoucher);
-      } else if (item.type === 'kas-finance' && item.rawKasFinance) {
-        text = generateKasFinanceWhatsAppText(item.rawKasFinance);
-      } else if (item.type === 'surat-lembur' && item.rawSuratLembur) {
-        text = generateSuratPerintahLemburWhatsAppText(item.rawSuratLembur);
-      }
-
+      const text = buildItemWhatsAppText(item);
       await navigator.clipboard.writeText(text);
       addToast(
         'success',
         'Format WhatsApp Disalin',
         `Ringkasan pesan ${item.typeLabel} siap dikirimkan.`
+      );
+    } catch {
+      addToast('error', 'Gagal', 'Izin clipboard browser ditolak.');
+    }
+  };
+
+  const handleCopySelectedWhatsApp = async () => {
+    if (selectedItems.length === 0) return;
+    try {
+      const combined = selectedItems
+        .map((item) => buildItemWhatsAppText(item))
+        .filter(Boolean)
+        .join('\n\n────────────────────────\n\n');
+      await navigator.clipboard.writeText(combined);
+      addToast(
+        'success',
+        'Format WhatsApp Disalin',
+        `${selectedItems.length} ringkasan dokumen siap dikirimkan.`
       );
     } catch {
       addToast('error', 'Gagal', 'Izin clipboard browser ditolak.');
@@ -1220,25 +1370,141 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
+  const renderDocumentActions = (item: UnifiedDocumentItem, compact = false) => {
+    const btnPad = compact ? 'p-1.5' : 'p-2';
+    const iconSize = compact ? 'w-3.5 h-3.5' : 'w-4 h-4';
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => handlePreview(item)}
+          className={`${btnPad} rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs transition-colors cursor-pointer`}
+          title="Lihat / Pratinjau Dokumen"
+        >
+          <Eye className={`${iconSize} text-blue-600 dark:text-blue-400`} />
+        </button>
+
+        {item.type !== 'bank-voucher' && (
+          <button
+            type="button"
+            onClick={() => handleDownloadPDF(item)}
+            disabled={downloadingId === item.id}
+            className={`${btnPad} rounded-lg bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50`}
+            title="Unduh PDF Langsung"
+          >
+            {downloadingId === item.id ? (
+              <Loader2 className={`${iconSize} animate-spin text-blue-600`} />
+            ) : (
+              <FileDown className={`${iconSize} text-slate-700 dark:text-slate-200`} />
+            )}
+          </button>
+        )}
+
+        {(item.type === 'bank-voucher' || item.type === 'kas-finance' || item.type === 'surat-lembur') && (
+          <button
+            type="button"
+            onClick={() => handleExportExcel(item)}
+            className={`${btnPad} rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-xs transition-colors cursor-pointer`}
+            title="Unduh Excel (.xlsx) Template Asli"
+          >
+            <FileSpreadsheet className={`${iconSize} text-emerald-600 dark:text-emerald-400`} />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => handleCopyWhatsApp(item)}
+          className={`${btnPad} rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-xs transition-colors cursor-pointer`}
+          title="Salin Format WhatsApp"
+        >
+          <MessageSquare className={iconSize} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setEmailTargetItem(item)}
+          className={`${btnPad} rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 shadow-xs transition-colors cursor-pointer`}
+          title="Kirim Dokumen via Email Gateway"
+        >
+          <Mail className={iconSize} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleEdit(item)}
+          className={`${btnPad} rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 shadow-xs transition-colors cursor-pointer`}
+          title="Edit Dokumen"
+        >
+          <Edit3 className={iconSize} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleDuplicate(item)}
+          className={`${btnPad} rounded-lg bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shadow-xs transition-colors cursor-pointer`}
+          title="Duplikasi Dokumen"
+        >
+          <Copy className={iconSize} />
+        </button>
+
+        {canDelete && (
+          <button
+            type="button"
+            onClick={() =>
+              setDeleteConfirmItem({
+                id: item.id,
+                type: item.type,
+                number: item.number,
+              })
+            }
+            className={`${btnPad} rounded-lg bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 shadow-xs transition-colors cursor-pointer`}
+            title="Hapus Dokumen"
+          >
+            <Trash2 className={iconSize} />
+          </button>
+        )}
+      </>
+    );
+  };
+
   return (
     <div className="flex-1 p-3 sm:p-4 lg:p-6 space-y-4 sm:space-y-6 overflow-y-auto bg-slate-50">
       {/* Main archive page content (hidden when printing modal) */}
       <div className="no-print space-y-4 sm:space-y-6">
         {/* 1. Header Banner */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs">
           <div>
             <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                 Pusat Arsip Dokumen
               </span>
-              <span className="text-xs text-slate-500">Total {counts.all} dokumen</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Total {counts.all} dokumen
+              </span>
             </div>
-            <h1 className="text-xl md:text-2xl font-bold text-slate-900 mt-1">
+            <h1 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
               Arsip & Riwayat Dokumen
             </h1>
-            <p className="text-xs md:text-sm text-slate-500">
-              Akses riwayat terpusat untuk dokumen Reason For Outage (RFO), Surat Tugas Visit, Berita Acara Visit, dan Permit Keluar/Masuk Barang.
+            <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400">
+              Akses riwayat terpusat untuk dokumen RFO, Surat Tugas, Berita Acara, Permit Barang, Payment Voucher, Kas Finance, dan Surat Perintah Lembur.
             </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
+            <button
+              type="button"
+              onClick={() => loadAllDocuments({ silent: true, manual: true })}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
+              title="Muat Ulang Data Arsip"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  refreshing ? 'animate-spin text-blue-600' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
 
@@ -1421,52 +1687,42 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           </button>
         </div>
 
-        {/* 3. Search and Filtering Bar */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="flex-1 w-full flex items-center gap-2.5 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nomor dokumen, lokasi visit, root cause, kepentingan, atau nama petugas..."
-              className="w-full bg-transparent text-sm text-slate-900 focus:outline-none placeholder:text-slate-400"
+        {/* 3. Toolbar Filter, Page Length, View Switcher & Search Bar (List Antrean Style) */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          {/* Sisi Kiri: Page Length, Filters & View Switcher */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <PageSizeSelector
+              value={pageSize}
+              onChange={(newSize) => {
+                setPageSize(newSize);
+                setCurrentPage(1);
+              }}
+              options={[10, 30, 50, 100]}
             />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                title="Hapus pencarian"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
 
-          {/* Filters Group */}
-          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
             {/* Creator Filter */}
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700">
-              <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200 shadow-xs">
+              <UserCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
               <select
                 value={filterCreator}
                 onChange={(e) => setFilterCreator(e.target.value)}
-                className="bg-transparent text-slate-800 focus:outline-none text-xs cursor-pointer max-w-[140px]"
+                className="bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none text-xs font-medium cursor-pointer max-w-[150px]"
               >
-                <option value="" className="bg-white text-slate-700">
+                <option value="" className="bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
                   Semua Pembuat
                 </option>
                 {creatorOptions.map((name) => (
-                  <option key={name} value={name} className="bg-white text-slate-900">
+                  <option key={name} value={name} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
                     {name}
                   </option>
                 ))}
               </select>
               {filterCreator && (
                 <button
+                  type="button"
                   onClick={() => setFilterCreator('')}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  title="Hapus Filter Pembuat"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1475,11 +1731,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
             {/* Date Filter */}
             <div
-              className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700 shadow-2xs hover:border-blue-400 transition-colors"
+              className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200 shadow-xs hover:border-blue-400 transition-colors"
               title="Cari berdasarkan Tanggal Pembuatan Surat"
             >
-              <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap hidden sm:inline">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap hidden sm:inline">
                 Tgl Surat:
               </span>
               <input
@@ -1488,12 +1744,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 onChange={(e) => setFilterDate(e.target.value)}
                 aria-label="Cari berdasarkan tanggal pembuatan surat"
                 title="Cari berdasarkan tanggal pembuatan surat"
-                className="bg-transparent text-slate-800 focus:outline-none text-xs cursor-pointer"
+                className="bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none text-xs cursor-pointer"
               />
               {filterDate && (
                 <button
+                  type="button"
                   onClick={() => setFilterDate('')}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer p-0.5 rounded hover:bg-slate-200"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
                   title="Hapus Filter Tanggal"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1505,21 +1762,56 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest')}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none cursor-pointer"
+              className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 shadow-xs focus:outline-none cursor-pointer"
             >
-              <option value="newest" className="bg-white text-slate-900">
+              <option value="newest" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
                 Terbaru Dulu
               </option>
-              <option value="oldest" className="bg-white text-slate-900">
+              <option value="oldest" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
                 Terlama Dulu
               </option>
             </select>
 
+            {/* View Mode Toggle: List Table / Kartu */}
+            <div
+              className="inline-flex items-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-0.5"
+              role="group"
+              aria-label="Pilih tampilan daftar arsip"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Tampilan Tabel (List Antrean)"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Tabel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  viewMode === 'cards'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Tampilan Kartu"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Kartu</span>
+              </button>
+            </div>
+
             {/* Clear Filters Button */}
             {hasActiveFilters && (
               <button
+                type="button"
                 onClick={handleResetFilters}
-                className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 font-medium border border-slate-200 flex items-center gap-1 transition-colors shadow-xs cursor-pointer"
+                className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 font-medium border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition-colors shadow-xs cursor-pointer"
                 title="Reset Semua Filter"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -1527,27 +1819,52 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               </button>
             )}
           </div>
+
+          {/* Sisi Kanan: Search Input */}
+          <div className="relative w-full lg:w-80 xl:w-96 shrink-0">
+            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 dark:text-slate-500">
+              <Search className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari nomor dokumen, judul, lokasi, petugas..."
+              className="w-full pl-10 pr-9 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-xs outline-none bg-slate-50/60 dark:bg-slate-800 focus:bg-white dark:focus:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                title="Hapus pencarian"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 4. Document List / Table */}
         {loading ? (
-          <div className="p-16 text-center bg-white border border-slate-200 rounded-2xl space-y-3 shadow-xs">
+          <div className="p-16 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3 shadow-xs">
             <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-            <p className="text-sm text-slate-500">Memuat seluruh arsip dokumen...</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Memuat seluruh arsip dokumen...</p>
           </div>
         ) : filteredList.length === 0 ? (
-          <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl space-y-3 shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400">
+          <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3 shadow-xs">
+            <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto text-slate-400">
               <Search className="w-6 h-6" />
             </div>
-            <p className="text-base font-semibold text-slate-900">Tidak ada dokumen yang ditemukan</p>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
+            <p className="text-base font-semibold text-slate-900 dark:text-slate-100">Tidak ada dokumen yang ditemukan</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {hasActiveFilters
                 ? 'Tidak ada dokumen yang cocok dengan filter atau kata kunci pencarian Anda. Coba ubah kata kunci atau reset filter.'
                 : 'Belum ada dokumen yang dibuat atau tersimpan di sistem.'}
             </p>
             {hasActiveFilters && (
               <button
+                type="button"
                 onClick={handleResetFilters}
                 className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shadow-xs"
               >
@@ -1556,180 +1873,319 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             )}
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <div className="divide-y divide-slate-100">
-              {filteredList.map((item) => (
-                <div
-                  key={`${item.type}-${item.id}`}
-                  className="p-4 lg:p-5 hover:bg-slate-50/80 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
-                >
-                  {/* Left Info */}
-                  <div className="flex-1 space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {renderTypeBadge(item.type)}
-                      <span className="font-mono font-bold text-sm text-slate-900 tracking-wide">
-                        {item.number}
-                      </span>
-                      <span className="text-slate-300">•</span>
-                      <span
-                        className="text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
-                        title="Tanggal Pembuatan Surat"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span>
-                          Tgl Surat:{' '}
-                          <strong className="font-semibold text-slate-900">
-                            {formatIndonesianDateOnly(item.createdDate)}
-                          </strong>
-                        </span>
-                      </span>
-                      {item.type !== 'rfo' && (
-                        <>
-                          <span className="text-slate-300">•</span>
-                          <span
-                            className="text-xs text-slate-500 flex items-center gap-1"
-                            title="Periode Pelaksanaan Visit"
-                          >
-                            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <span>Pelaksanaan: {item.date}</span>
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <h3 className="text-sm font-semibold text-slate-800 line-clamp-1">
-                      {item.title}
-                    </h3>
-
-                    {item.subtitle && (
-                      <p className="text-xs text-slate-500 line-clamp-1">
-                        {item.subtitle}
-                      </p>
-                    )}
-
-                    {/* Creation Metadata: Tanggal & Waktu Pembuatan, Pembuat & Riwayat Edit */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-100 mt-1">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-50 text-slate-700 border border-slate-200">
-                        <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span>Dibuat: <strong className="font-semibold text-slate-900">{formatCreationTimestamp(item.createdAt)}</strong></span>
-                      </span>
-
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-50 text-slate-700 border border-slate-200">
-                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Oleh: <strong className="font-semibold text-slate-900">{item.creator}</strong> {item.creatorRole ? `(${item.creatorRole})` : ''}</span>
-                      </span>
-
-                      {(item.editHistory.length > 0 || item.lastEditedByName) && (
-                        <button
-                          type="button"
-                          onClick={() => setEditHistoryModalTarget({ id: item.id, type: item.type })}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors cursor-pointer"
-                          title="Klik untuk melihat seluruh riwayat pengeditan dokumen"
-                        >
-                          <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          <span>
-                            Diedit:{' '}
-                            <strong className="font-semibold text-amber-950">
-                              {item.lastEditedByName || '-'}
-                            </strong>
-                            {item.lastEditedByRole ? ` (${item.lastEditedByRole})` : ''}
-                            {(item.lastEditedAt || item.updatedAt)
-                              ? ` • ${formatCreationTimestamp(item.lastEditedAt || item.updatedAt)}`
-                              : ''}
-                          </span>
-                          <span className="px-1.5 py-0.2 rounded-full bg-amber-200/80 text-amber-950 text-[10px] font-bold">
-                            {item.editHistory.length > 0 ? `${item.editHistory.length}x` : '1x'} &bull; Riwayat
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Right Actions */}
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end pt-2 border-t border-slate-100 md:border-0 md:pt-0">
-                    <button
-                      onClick={() => handlePreview(item)}
-                      className="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
-                      title="Lihat / Pratinjau Dokumen"
-                    >
-                      <Eye className="w-4 h-4 text-blue-600" />
-                    </button>
-
-                    {item.type !== 'bank-voucher' && (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden">
+            {/* Multi-Select Action Toolbar (identik dengan List Antrean) */}
+            {selectedItems.length > 0 && (
+              <div className="bg-blue-50/90 dark:bg-blue-950/80 border-b border-blue-200 dark:border-blue-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950 dark:text-blue-100 animate-fadeIn">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-bold flex items-center text-blue-900 dark:text-blue-200">
+                    <CheckSquare className="w-4 h-4 mr-1.5 text-blue-600 dark:text-blue-400" />
+                    {selectedItems.length} dokumen dipilih
+                  </span>
+                  <span className="text-blue-300 dark:text-blue-700">&bull;</span>
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllCurrentPage}
+                    className="text-blue-700 dark:text-blue-300 hover:text-blue-900 dark:hover:text-blue-100 font-semibold underline underline-offset-2 transition cursor-pointer"
+                  >
+                    {isAllCurrentPageSelected
+                      ? 'Batal Pilih Halaman Ini'
+                      : `Pilih Semua di Halaman (${paginatedList.length})`}
+                  </button>
+                  {filteredList.length > paginatedList.length && (
+                    <>
+                      <span className="text-blue-300 dark:text-blue-700">&bull;</span>
                       <button
-                        onClick={() => handleDownloadPDF(item)}
-                        disabled={downloadingId === item.id}
-                        className="p-2 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-                        title="Unduh PDF Langsung"
+                        type="button"
+                        onClick={handleSelectAllFiltered}
+                        className="text-blue-700 dark:text-blue-300 hover:text-blue-900 dark:hover:text-blue-100 font-semibold underline underline-offset-2 transition cursor-pointer"
                       >
-                        {downloadingId === item.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                        ) : (
-                          <FileDown className="w-4 h-4 text-slate-700" />
-                        )}
+                        Pilih Semua Hasil Filter ({filteredList.length})
                       </button>
-                    )}
-
-                    {(item.type === 'bank-voucher' || item.type === 'kas-finance' || item.type === 'surat-lembur') && (
-                      <button
-                        onClick={() => handleExportExcel(item)}
-                        className="p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-xs transition-colors cursor-pointer"
-                        title="Unduh Excel (.xlsx) Template Asli"
-                      >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => handleCopyWhatsApp(item)}
-                      className="p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 shadow-xs transition-colors cursor-pointer"
-                      title="Salin Format WhatsApp"
-                    >
-                      <MessageSquare className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      onClick={() => setEmailTargetItem(item)}
-                      className="p-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 shadow-xs transition-colors cursor-pointer"
-                      title="Kirim Dokumen via Email Gateway"
-                    >
-                      <Mail className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      onClick={() => handleEdit(item)}
-                      className="p-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 shadow-xs transition-colors cursor-pointer"
-                      title="Edit Dokumen"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      onClick={() => handleDuplicate(item)}
-                      className="p-2 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 shadow-xs transition-colors cursor-pointer"
-                      title="Duplikasi Dokumen"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </button>
-
-                    {canDelete && (
-                      <button
-                        onClick={() =>
-                          setDeleteConfirmItem({
-                            id: item.id,
-                            type: item.type,
-                            number: item.number,
-                          })
-                        }
-                        className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 shadow-xs transition-colors cursor-pointer"
-                        title="Hapus Dokumen"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                    </>
+                  )}
                 </div>
-              ))}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopySelectedWhatsApp}
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition shadow-2xs cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 mr-1" />
+                    Salin WA ({selectedItems.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopySelectedDocNumbers}
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition shadow-2xs cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 mr-1 text-slate-500 dark:text-slate-400" />
+                    {copiedDocNumbers ? 'Tersalin!' : 'Salin No. Dokumen'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDocKeys([])}
+                    className="inline-flex items-center px-2 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-blue-100/60 dark:hover:bg-blue-900/40 transition cursor-pointer"
+                    title="Batal pilih semua"
+                  >
+                    <X className="w-4 h-4 mr-0.5" />
+                    Batal Pilih
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'table' ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-900 dark:bg-slate-950 text-white font-semibold uppercase tracking-wider text-[11px]">
+                      <th className="py-3.5 pl-4 pr-2 w-10 text-center">
+                        <div className="flex items-center justify-center">
+                          <input
+                            type="checkbox"
+                            checked={isAllCurrentPageSelected}
+                            ref={(el) => {
+                              if (el) {
+                                el.indeterminate =
+                                  isSomeCurrentPageSelected && !isAllCurrentPageSelected;
+                              }
+                            }}
+                            onChange={handleToggleSelectAllCurrentPage}
+                            title="Pilih semua di halaman ini"
+                            className="w-4 h-4 rounded border-slate-400 dark:border-slate-600 text-blue-600 focus:ring-blue-500 dark:focus:ring-blue-400 focus:ring-2 cursor-pointer transition-colors accent-blue-600"
+                          />
+                        </div>
+                      </th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">No. Dokumen</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Jenis</th>
+                      <th className="py-3.5 px-4 min-w-[240px]">Judul & Rincian</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Tgl Surat</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Pembuat & Riwayat</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-medium text-slate-700 dark:text-slate-300">
+                    {paginatedList.map((item) => {
+                      const docKey = getArchiveDocKey(item.type, item.id);
+                      const isSelected = selectedKeySet.has(docKey);
+                      return (
+                        <tr
+                          key={docKey}
+                          className={`transition-colors ${
+                            isSelected
+                              ? 'bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100/70 dark:hover:bg-blue-900/50'
+                              : 'hover:bg-slate-50/90 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <td className="py-3.5 pl-4 pr-2 text-center whitespace-nowrap">
+                            <div className="flex items-center justify-center">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleSelectDoc(docKey)}
+                                title={`Pilih ${item.number}`}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500 dark:focus:ring-blue-400 focus:ring-2 cursor-pointer transition-colors accent-blue-600"
+                              />
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-bold whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handlePreview(item)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800 transition group/doc cursor-pointer"
+                              title="Pratinjau Dokumen"
+                            >
+                              <span>{item.number}</span>
+                              <ExternalLink className="w-3 h-3 text-blue-500 opacity-60 group-hover/doc:opacity-100" />
+                            </button>
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {renderTypeBadge(item.type)}
+                          </td>
+                          <td className="py-3.5 px-4 min-w-[240px] max-w-[420px]">
+                            <button
+                              type="button"
+                              onClick={() => handlePreview(item)}
+                              className="font-bold text-slate-900 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 block text-left transition text-xs sm:text-sm leading-snug line-clamp-1 cursor-pointer"
+                              title={item.title}
+                            >
+                              {item.title}
+                            </button>
+                            {item.subtitle && (
+                              <p
+                                className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5 font-normal"
+                                title={item.subtitle}
+                              >
+                                {item.subtitle}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">
+                              {formatIndonesianDateOnly(item.createdDate)}
+                            </div>
+                            {item.type !== 'rfo' && (
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                Pelaksanaan: {item.date}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                              <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>{item.creator}</span>
+                              {item.creatorRole && (
+                                <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                  ({item.creatorRole})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{formatCreationTimestamp(item.createdAt)}</span>
+                            </div>
+                            {(item.editHistory.length > 0 || item.lastEditedByName) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditHistoryModalTarget({ id: item.id, type: item.type })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 mt-1 rounded-md text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
+                                title="Lihat riwayat pengeditan"
+                              >
+                                <History className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                                <span>
+                                  Diedit{' '}
+                                  {item.editHistory.length > 0
+                                    ? `${item.editHistory.length}x`
+                                    : '1x'}{' '}
+                                  &bull; {item.lastEditedByName || '-'}
+                                </span>
+                              </button>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              {renderDocumentActions(item, true)}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {paginatedList.map((item) => (
+                  <div
+                    key={getArchiveDocKey(item.type, item.id)}
+                    className="p-4 lg:p-5 hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  >
+                    {/* Left Info */}
+                    <div className="flex-1 space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {renderTypeBadge(item.type)}
+                        <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100 tracking-wide">
+                          {item.number}
+                        </span>
+                        <span className="text-slate-300">•</span>
+                        <span
+                          className="text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 rounded-md font-medium flex items-center gap-1"
+                          title="Tanggal Pembuatan Surat"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span>
+                            Tgl Surat:{' '}
+                            <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                              {formatIndonesianDateOnly(item.createdDate)}
+                            </strong>
+                          </span>
+                        </span>
+                        {item.type !== 'rfo' && (
+                          <>
+                            <span className="text-slate-300">•</span>
+                            <span
+                              className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1"
+                              title="Periode Pelaksanaan Visit"
+                            >
+                              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>Pelaksanaan: {item.date}</span>
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                        {item.title}
+                      </h3>
+
+                      {item.subtitle && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
+                          {item.subtitle}
+                        </p>
+                      )}
+
+                      {/* Creation Metadata: Tanggal & Waktu Pembuatan, Pembuat & Riwayat Edit */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 mt-1">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span>Dibuat: <strong className="font-semibold text-slate-900 dark:text-slate-100">{formatCreationTimestamp(item.createdAt)}</strong></span>
+                        </span>
+
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>Oleh: <strong className="font-semibold text-slate-900 dark:text-slate-100">{item.creator}</strong> {item.creatorRole ? `(${item.creatorRole})` : ''}</span>
+                        </span>
+
+                        {(item.editHistory.length > 0 || item.lastEditedByName) && (
+                          <button
+                            type="button"
+                            onClick={() => setEditHistoryModalTarget({ id: item.id, type: item.type })}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors cursor-pointer"
+                            title="Klik untuk melihat seluruh riwayat pengeditan dokumen"
+                          >
+                            <History className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>
+                              Diedit:{' '}
+                              <strong className="font-semibold text-amber-950">
+                                {item.lastEditedByName || '-'}
+                              </strong>
+                              {item.lastEditedByRole ? ` (${item.lastEditedByRole})` : ''}
+                              {(item.lastEditedAt || item.updatedAt)
+                                ? ` • ${formatCreationTimestamp(item.lastEditedAt || item.updatedAt)}`
+                                : ''}
+                            </span>
+                            <span className="px-1.5 py-0.2 rounded-full bg-amber-200/80 text-amber-950 text-[10px] font-bold">
+                              {item.editHistory.length > 0 ? `${item.editHistory.length}x` : '1x'} &bull; Riwayat
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right Actions */}
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0 justify-end pt-2 border-t border-slate-100 dark:border-slate-800 md:border-0 md:pt-0">
+                      {renderDocumentActions(item, false)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Bottom Pagination Control (identik dengan List Antrean) */}
+            <div className="p-3 bg-slate-50/70 dark:bg-slate-900/80 border-t border-slate-200/90 dark:border-slate-800">
+              <PaginationNavigator
+                currentPage={safeCurrentPage}
+                totalPages={totalPages}
+                totalItems={filteredList.length}
+                pageSize={pageSize}
+                onPageChange={(p) => setCurrentPage(p)}
+              />
             </div>
           </div>
         )}

@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.70",
+      "date": "2026-12-21T14:39:16+07:00",
+      "title": "Tampilan List Table Arsip Dokumen & Perbaikan Refresh Otomatis",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan tampilan List Table bergaya List Antrean pada Arsip Dokumen lengkap dengan selector jumlah data per halaman (10/30/50/100), pagination Previous/Next, checkbox multi-pilih, serta tombol switch ke tampilan Kartu."
+        },
+        {
+          "type": "fix",
+          "text": "Perbaiki kendala Arsip Dokumen yang berulang kali me-refresh spinner saat dibuka dengan menstabilkan callback toast/user di route Arsip Dokumen, membandingkan perubahan payload access-levels sebelum setState di UserContext, dan menambahkan fingerprint equality check di HistoryPage."
+        }
+      ]
+    },
+    {
       "version": "1.2.69",
       "date": "2026-12-21T14:13:36+07:00",
       "title": "Perjelas UI Token Tersimpan & Aktifkan Toggle Lihat Password (OWASP) pada /login & /request-barang",
