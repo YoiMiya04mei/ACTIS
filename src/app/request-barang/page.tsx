@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { SearchableItemSelect } from "@/components/inventory/SearchableItemSelect";
 import { FinishInUseDialog } from "@/components/inventory/FinishInUseDialog";
 import { PageSizeSelector, PaginationNavigator } from "@/components/Pagination";
-import { LoginPasswordField } from "@/components/auth/LoginPasswordField";
 import {
   AlertCircle,
   AlertTriangle,
@@ -12,6 +11,9 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Eye,
+  EyeOff,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -60,6 +62,8 @@ interface PortalAuthState {
   user: PortalAuthUser | null;
   rememberedUser: RememberedPortalUser | null;
 }
+
+const SAVED_PASSWORD_SENTINEL = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 
 interface PublicCatalogItem {
   id: string;
@@ -794,34 +798,63 @@ export default function PublicRequestBarangPage() {
                     </div>
                   </div>
 
-                  <LoginPasswordField
-                    id="req-login-password"
-                    password={loginPassword}
-                    showPassword={showLoginPassword}
-                    onToggleShowPassword={() => setShowLoginPassword((s) => !s)}
-                    onPasswordChange={(nextPassword) => {
-                      userEditedPasswordRef.current = true;
-                      if (usingSavedCredential) {
-                        setUsingSavedCredential(false);
-                      }
-                      setLoginPassword(nextPassword);
-                    }}
-                    isSavedTokenActive={showSavedState}
-                    canRestoreSavedToken={matchesRemembered}
-                    onRestoreSavedToken={() => {
-                      userEditedPasswordRef.current = false;
-                      setUsingSavedCredential(true);
-                      setLoginPassword("");
-                      setShowLoginPassword(false);
-                    }}
-                    pendingRememberHint={
-                      !portalAuth.rememberedUser && loginUsername && loginRememberMe
-                        ? "Masukkan password satu kali agar token sesi Ingat Saya disimpan secara aman di perangkat ini."
-                        : undefined
-                    }
-                    submitLabel="Masuk ke Portal Request Barang"
-                    enterKeyHint="done"
-                  />
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="req-login-password"
+                        className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300"
+                      >
+                        Password
+                      </label>
+                      {showSavedState && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          <ShieldCheck className="w-3 h-3" />
+                          Tersimpan
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <input
+                        id="req-login-password"
+                        name="password"
+                        type={showSavedState ? "password" : showLoginPassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        value={showSavedState ? SAVED_PASSWORD_SENTINEL : loginPassword}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          userEditedPasswordRef.current = true;
+                          if (usingSavedCredential) {
+                            setUsingSavedCredential(false);
+                            const cleaned = raw.includes("\u2022") ? raw.replace(/\u2022+/g, "") : raw;
+                            setLoginPassword(cleaned);
+                          } else {
+                            setLoginPassword(raw);
+                          }
+                        }}
+                        placeholder="Masukkan password"
+                        className="w-full min-h-[46px] pl-10 pr-12 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white dark:focus:bg-slate-900 transition"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showSavedState) setShowLoginPassword((s) => !s);
+                        }}
+                        disabled={showSavedState}
+                        className="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        aria-label={showLoginPassword ? "Sembunyikan password" : "Lihat password"}
+                      >
+                        {showLoginPassword && !showSavedState ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
                   <div className="relative flex items-start gap-3 rounded-xl px-3 py-2.5 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
                     <input
@@ -840,7 +873,7 @@ export default function PublicRequestBarangPage() {
                         Ingat Saya di perangkat ini (30 hari)
                       </span>
                       <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                        Simpan username &amp; token sesi terenkripsi untuk masuk kembali tanpa mengetik ulang password.
+                        Simpan username &amp; kredensial terenkripsi untuk masuk kembali tanpa mengetik ulang.
                       </span>
                     </label>
                   </div>

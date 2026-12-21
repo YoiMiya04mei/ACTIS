@@ -3,11 +3,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useCurrentUser } from "@/context/UserContext";
-import { LoginPasswordField } from "@/components/auth/LoginPasswordField";
 import {
   Server,
+  Lock,
   Mail,
+  Eye,
+  EyeOff,
   LogIn,
+  ShieldCheck,
   CheckCircle2,
   AlertCircle,
   Clock,
@@ -20,6 +23,8 @@ interface RememberedAccount {
   email: string;
   role: string;
 }
+
+const SAVED_PASSWORD_SENTINEL = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -234,10 +239,6 @@ export default function LoginPage() {
   };
 
   const isBusy = loading || forgettingAccount || success;
-  const matchesRememberedEmail = Boolean(
-    rememberedUser && email.trim().toLowerCase() === rememberedUser.email.toLowerCase()
-  );
-  const isSavedTokenActive = usingSavedCredential && matchesRememberedEmail;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 dark:from-[#0c1426] dark:via-[#132042] dark:to-[#0d162c] flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 relative overflow-hidden">
@@ -384,34 +385,88 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <LoginPasswordField
-              id="login-password"
-              password={password}
-              showPassword={showPassword}
-              onToggleShowPassword={() => setShowPassword((prev) => !prev)}
-              onPasswordChange={(nextPassword) => {
-                userEditedPasswordRef.current = true;
-                if (usingSavedCredential) {
-                  setUsingSavedCredential(false);
-                }
-                setPassword(nextPassword);
-              }}
-              isSavedTokenActive={isSavedTokenActive}
-              canRestoreSavedToken={matchesRememberedEmail}
-              onRestoreSavedToken={() => {
-                userEditedPasswordRef.current = false;
-                setUsingSavedCredential(true);
-                setPassword("");
-                setShowPassword(false);
-              }}
-              pendingRememberHint={
-                !rememberedUser && !checkingRemember && email && rememberMe
-                  ? "Masukkan password satu kali agar token sesi Ingat Saya disimpan secara aman di perangkat ini."
-                  : undefined
-              }
-              submitLabel="Masuk ke Akun"
-              enterKeyHint="done"
-            />
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+                >
+                  Password
+                </label>
+                {usingSavedCredential && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="w-3 h-3" />
+                    Tersimpan
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <input
+                  id="login-password"
+                  name="password"
+                  type={usingSavedCredential ? "password" : showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  enterKeyHint="done"
+                  value={usingSavedCredential ? SAVED_PASSWORD_SENTINEL : password}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    userEditedPasswordRef.current = true;
+                    if (usingSavedCredential) {
+                      setUsingSavedCredential(false);
+                      const cleaned = raw.includes("\u2022") ? raw.replace(/\u2022+/g, "") : raw;
+                      setPassword(cleaned);
+                    } else {
+                      setPassword(raw);
+                    }
+                  }}
+                  aria-describedby={usingSavedCredential || (!rememberedUser && email && rememberMe) ? "password-saved-hint" : undefined}
+                  placeholder="Masukkan password"
+                  className="w-full min-h-[46px] pl-10 pr-12 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white dark:focus:bg-slate-900 transition"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!usingSavedCredential) setShowPassword(!showPassword);
+                  }}
+                  disabled={usingSavedCredential}
+                  aria-pressed={showPassword}
+                  aria-label={
+                    usingSavedCredential
+                      ? "Password tersimpan terenkripsi di server"
+                      : showPassword
+                      ? "Sembunyikan password"
+                      : "Tampilkan password"
+                  }
+                  title={
+                    usingSavedCredential
+                      ? "Password tersimpan terenkripsi oleh server untuk keamanan. Ketik ulang jika ingin mengganti."
+                      : undefined
+                  }
+                  className="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 focus:outline-none focus-visible:text-blue-600 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {showPassword && !usingSavedCredential ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              {usingSavedCredential && (
+                <p id="password-saved-hint" className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-1.5 leading-relaxed">
+                  Kredensial password tersimpan terenkripsi. Langsung klik{" "}
+                  <span className="font-semibold">Masuk ke Akun</span> atau ketik password baru untuk mengganti.
+                </p>
+              )}
+              {!usingSavedCredential && !rememberedUser && !checkingRemember && email && rememberMe && (
+                <p id="password-saved-hint" className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  Masukkan password satu kali agar kredensial akun &amp; password Anda disimpan oleh fitur Ingat Saya di perangkat ini.
+                </p>
+              )}
+            </div>
 
             {/* Remember Me Checkbox Row (Placed immediately before inline label per form semantics) */}
             <div className="relative flex items-start gap-3 rounded-xl px-3 py-2.5 bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70">
@@ -435,7 +490,7 @@ export default function LoginPage() {
                   id="remember-me-hint"
                   className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed"
                 >
-                  Simpan email &amp; token sesi terenkripsi untuk masuk kembali tanpa mengetik ulang password.
+                  Simpan email &amp; kredensial password terenkripsi untuk masuk kembali tanpa mengetik ulang.
                 </span>
               </label>
             </div>
