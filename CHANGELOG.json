@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.69",
+      "date": "2026-12-21T14:13:36+07:00",
+      "title": "Perjelas UI Token Tersimpan & Aktifkan Toggle Lihat Password (OWASP) pada /login & /request-barang",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Aktifkan tombol ikon mata di form password halaman /login dan /request-barang tanpa menonaktifkannya saat mode Ingat Saya aktif, serta pertahankan standar keamanan OWASP tanpa menyimpan atau membuka password teks asli dari server."
+        },
+        {
+          "type": "fix",
+          "text": "Hapus placeholder titik palsu (••••••••••••) pada mode Token Tersimpan, tambahkan penjelasan interaktif saat ikon mata diklik, fokus otomatis untuk mengetik/melihat password manual, dan tombol cepat Pakai Token Tersimpan."
+        }
+      ]
+    },
+    {
       "version": "1.2.68",
       "date": "2026-12-12T13:36:47+07:00",
       "title": "Surat Perintah Lembur (SPL) A4 Landscape, Export PDF/Excel, Arsip & Email Gateway",
