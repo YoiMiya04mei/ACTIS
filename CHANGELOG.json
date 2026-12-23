@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.71",
+      "date": "2026-12-23T15:10:00+07:00",
+      "title": "ACTIS AI Assistant Eksklusif Administrator & Eksekusi Perangkat Network",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan halaman ACTIS AI Assistant (/ai-assistant) eksklusif untuk akun level Administrator pada Sidebar dan dikunci ketat pada RBAC API, AppShell, serta Level Akses."
+        },
+        {
+          "type": "feat",
+          "text": "Dukung integrasi multi-provider AI: Google Gemini (@google/genai Interactions API), OpenAI (ChatGPT), Anthropic Claude, serta OpenAI-Compatible (Ollama lokal, Groq, DeepSeek, OpenRouter) lengkap dengan enkripsi API Key AES-256-GCM dan pengujian koneksi."
+        },
+        {
+          "type": "feat",
+          "text": "Sediakan tool-calling eksekusi perangkat network langsung via SSH & ICMP Ping (MikroTik, Huawei VRP/OLT, Cisco, Juniper, Custom), pembacaan backup config, klasifikasi risiko perintah CLI beserta persetujuan konfirmasi interaktif untuk perubahan konfigurasi/perintah kritis, serta audit log AI_NETWORK_EXEC."
+        },
+        {
+          "type": "improve",
+          "text": "Bekali sistem prompt AI dengan panduan lengkap seluruh fitur web-app ACTIS, ringkasan data operasional live, serta dukungan penuh tanya jawab teknis/umum di luar web-app."
+        }
+      ]
+    },
+    {
       "version": "1.2.70",
       "date": "2026-12-21T14:39:16+07:00",
       "title": "Tampilan List Table Arsip Dokumen & Perbaikan Refresh Otomatis",

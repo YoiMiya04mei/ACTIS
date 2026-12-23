@@ -185,6 +185,14 @@ const LOG_TYPE_META: Partial<Record<ActivityType, LogTypeMeta>> = {
     isWarning: true,
     iconKey: "alert",
   },
+  AI_NETWORK_EXEC: {
+    label: "AI Network Exec",
+    badgeClass:
+      "bg-violet-50 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800",
+    iconWrapperClass:
+      "bg-violet-100/80 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400",
+    iconKey: "site",
+  },
 };
 
 const DEFAULT_LOG_META: LogTypeMeta = {

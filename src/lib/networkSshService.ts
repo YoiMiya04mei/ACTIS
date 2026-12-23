@@ -1,6 +1,8 @@
 import { Client, ConnectConfig } from "ssh2";
 import { decryptSecret } from "@/lib/backupCrypto";
 import { getVendorProfile } from "@/lib/backupVendorProfiles";
+import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
+import { normalizeCliCommands } from "@/lib/aiCommandClassifier";
 
 export interface SshDeviceCredentials {
   id: string;
@@ -20,6 +22,13 @@ export interface SshDeviceCredentials {
 export interface SshPullResult {
   config: string;
   commandUsed: string;
+  durationMs: number;
+}
+
+export interface SshCommandExecResult {
+  output: string;
+  commandsExecuted: string[];
+  execMode: "exec" | "shell";
   durationMs: number;
 }
 
@@ -266,11 +275,14 @@ export function runInteractiveShell(
   params: {
     preCommands: string[];
     command: string;
+    additionalCommands?: string[];
     enablePassword?: string | null;
     timeoutMs?: number;
+    allowShortOutput?: boolean;
   }
 ): Promise<string> {
   const timeoutMs = params.timeoutMs || 65000;
+  const additionalCommands = params.additionalCommands || [];
 
   return new Promise((resolve, reject) => {
     conn.shell({ term: "vt100", rows: 500, cols: 240 }, (err, stream) => {
@@ -283,6 +295,9 @@ export function runInteractiveShell(
       let captureStartIdx = -1;
       let stage: "INIT" | "ENABLE_PW" | "PRE_CMDS" | "MAIN_CMD" | "DONE" = "INIT";
       let preCmdIdx = 0;
+      let additionalIdx = 0;
+      let currentCmdOffset = 0;
+      let currentCmdLen = params.command.length;
       let initYnReplies = 0;
       let initPendingYnResponse = false;
       let idleTimer: NodeJS.Timeout | null = null;
@@ -315,7 +330,7 @@ export function runInteractiveShell(
           const preview = strippedRaw.trim().slice(-180);
           reject(
             new Error(
-              `Sesi shell SSH tertutup sebelum perintah backup dijalankan${preview ? `: ${preview}` : "."}`
+              `Sesi shell SSH tertutup sebelum perintah dijalankan${preview ? `: ${preview}` : "."}`
             )
           );
           return;
@@ -323,8 +338,9 @@ export function runInteractiveShell(
 
         const cleaned = cleanInteractiveCapture(rawBuffer.slice(captureStartIdx), params.command);
         if (
-          (cleaned.length < 15 && PASSWORD_CHANGE_PROMPT_REGEX.test(strippedRaw)) ||
-          (cleaned.length < 400 && PASSWORD_CHANGE_PROMPT_REGEX.test(cleaned))
+          !params.allowShortOutput &&
+          ((cleaned.length < 15 && PASSWORD_CHANGE_PROMPT_REGEX.test(strippedRaw)) ||
+            (cleaned.length < 400 && PASSWORD_CHANGE_PROMPT_REGEX.test(cleaned)))
         ) {
           reject(
             new Error(
@@ -343,7 +359,7 @@ export function runInteractiveShell(
           try {
             stream.end();
           } catch {}
-          reject(new Error(`Timeout menarik konfigurasi dari shell SSH (${timeoutMs / 1000} detik).`));
+          reject(new Error(`Timeout eksekusi perintah shell SSH (${timeoutMs / 1000} detik).`));
         }
       }, timeoutMs);
 
@@ -357,9 +373,26 @@ export function runInteractiveShell(
         if (stage === "PRE_CMDS" || stage === "ENABLE_PW") {
           return isCliPromptTail(recent) ? 450 : 1200;
         }
-        const capturedLen = captureStartIdx >= 0 ? rawBuffer.length - captureStartIdx : 0;
+        const capturedLen = rawBuffer.length - currentCmdOffset;
+        if (params.allowShortOutput) {
+          return capturedLen <= currentCmdLen + 20 ? 3500 : 1800;
+        }
         // Allow slower devices (e.g. Huawei ATN910) time to build config before first lines arrive
-        return capturedLen <= params.command.length + 30 ? 10000 : 5000;
+        return capturedLen <= currentCmdLen + 30 ? 10000 : 5000;
+      };
+
+      const advanceMainOrFinish = () => {
+        if (settled) return;
+        if (additionalIdx < additionalCommands.length) {
+          const nextCmd = additionalCommands[additionalIdx++];
+          currentCmdOffset = rawBuffer.length;
+          currentCmdLen = nextCmd.length;
+          stream.write(`${nextCmd}\r`);
+          resetMainIdleTimer();
+          return;
+        }
+        stage = "DONE";
+        finishSuccess();
       };
 
       const resetMainIdleTimer = () => {
@@ -392,14 +425,15 @@ export function runInteractiveShell(
             }
             stage = "MAIN_CMD";
             captureStartIdx = rawBuffer.length;
+            currentCmdOffset = rawBuffer.length;
+            currentCmdLen = params.command.length;
             stream.write(`${params.command}\r`);
             resetMainIdleTimer();
             return;
           }
 
           if (stage === "MAIN_CMD") {
-            stage = "DONE";
-            finishSuccess();
+            advanceMainOrFinish();
           }
         }, delay);
       };
@@ -439,21 +473,20 @@ export function runInteractiveShell(
           return;
         }
 
-        // Auto-proceed on prompt detection after main command outputs lines
+        // Auto-proceed on prompt detection after current command outputs lines
         if (
           stage === "MAIN_CMD" &&
           captureStartIdx >= 0 &&
-          rawBuffer.length - captureStartIdx > params.command.length + 20 &&
+          rawBuffer.length - currentCmdOffset > currentCmdLen + (params.allowShortOutput ? 2 : 20) &&
           rawBuffer.slice(-140).includes("\n") &&
           isCliPromptTail(stripAnsiAndPager(rawBuffer.slice(-140)))
         ) {
           if (idleTimer) clearTimeout(idleTimer);
           idleTimer = setTimeout(() => {
             if (!settled && stage === "MAIN_CMD") {
-              stage = "DONE";
-              finishSuccess();
+              advanceMainOrFinish();
             }
-          }, 600);
+          }, params.allowShortOutput ? 350 : 600);
           return;
         }
 
@@ -587,6 +620,89 @@ export async function testDeviceSshConnection(
       durationMs: Date.now() - startedAt,
       message: `Koneksi SSH berhasil ke ${device.host}:${device.port} (${Date.now() - startedAt} ms).`,
       preview: preview.slice(0, 300),
+    };
+  } finally {
+    conn.end();
+  }
+}
+
+/**
+ * Executes one or more CLI commands on a registered network device over SSH
+ * using the appropriate vendor execution mode (MikroTik exec or interactive shell).
+ */
+export async function executeDeviceCommandsViaSsh(
+  device: SshDeviceCredentials,
+  rawCommands: string | string[],
+  opts?: { timeoutMs?: number }
+): Promise<SshCommandExecResult> {
+  if (isRestrictedNetworkTarget(device.host)) {
+    throw new Error(
+      `Akses target SSH '${device.host}' ditolak: alamat loopback / link-local / metadata diblokir.`
+    );
+  }
+
+  const commands = normalizeCliCommands(rawCommands);
+  if (commands.length === 0) {
+    throw new Error("Perintah CLI tidak boleh kosong.");
+  }
+  if (commands.length > 25) {
+    throw new Error("Maksimum 25 baris perintah CLI per satu kali eksekusi.");
+  }
+
+  const startedAt = Date.now();
+  const timeoutMs = Math.min(120000, Math.max(5000, opts?.timeoutMs || 45000));
+  const connectCfg = buildConnectConfig(device);
+  const plainPassword = decryptSecret(device.password_enc) || undefined;
+  const enablePassword = decryptSecret(device.enable_password_enc) || undefined;
+  const { profile, preCommand, execMode } = resolveCommandConfig(device);
+
+  const conn = await connectSshClient(connectCfg, plainPassword);
+  try {
+    if (execMode === "exec" || profile.id === "mikrotik") {
+      if (commands.length === 1) {
+        const output = await runExecCommand(conn, commands[0], timeoutMs);
+        return {
+          output: output || "(Perintah selesai dijalankan tanpa output teks.)",
+          commandsExecuted: commands,
+          execMode: "exec",
+          durationMs: Date.now() - startedAt,
+        };
+      }
+
+      const chunks: string[] = [];
+      for (const cmd of commands) {
+        const singleOut = await runExecCommand(conn, cmd, timeoutMs);
+        chunks.push(`> ${cmd}\n${singleOut || "(ok)"}`);
+      }
+      return {
+        output: chunks.join("\n\n"),
+        commandsExecuted: commands,
+        execMode: "exec",
+        durationMs: Date.now() - startedAt,
+      };
+    }
+
+    const preCommands = preCommand
+      ? preCommand
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const output = await runInteractiveShell(conn, {
+      preCommands,
+      command: commands[0],
+      additionalCommands: commands.slice(1),
+      enablePassword,
+      timeoutMs,
+      allowShortOutput: true,
+    });
+
+    return {
+      output: output || "(Perintah selesai dijalankan tanpa output teks.)",
+      commandsExecuted: commands,
+      execMode: "shell",
+      durationMs: Date.now() - startedAt,
     };
   } finally {
     conn.end();

@@ -20,6 +20,7 @@ const MIGRATED_NEW_MENUS: { key: MenuAccessKey; inheritFrom?: MenuAccessKey }[] 
   { key: "backhaul_telkom", inheritFrom: "vlan" },
   { key: "email_inbox" },
   { key: "settings_ip_whitelist" },
+  { key: "ai_assistant" },
 ];
 
 export interface StoredAccessLevelsPayload {

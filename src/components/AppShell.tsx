@@ -30,11 +30,12 @@ export function AppShell({ children }: AppShellProps) {
   const isRequestBarangOnlyUser = isAuthenticated && currentUser?.role === "request_barang";
   const requiredMenuKey = getRequiredMenuForPathname(pathname);
   const fallbackHref = resolveDefaultLandingHref(allowedMenus);
+  const isAdminOnlyRoute = Boolean(pathname?.startsWith("/ai-assistant"));
   const isRouteForbiddenByLevel =
     isAuthenticated &&
-    accessLevelsLoaded &&
     !isRequestBarangOnlyUser &&
-    Boolean(requiredMenuKey && !hasMenuAccess(requiredMenuKey));
+    ((isAdminOnlyRoute && currentUser?.role !== "admin") ||
+      (accessLevelsLoaded && Boolean(requiredMenuKey && !hasMenuAccess(requiredMenuKey))));
 
   useEffect(() => {
     if (!isAuthenticated || isRequestBarangOnlyUser) return;

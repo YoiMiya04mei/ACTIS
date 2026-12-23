@@ -47,7 +47,8 @@ export type MenuAccessKey =
   | "settings_ip_whitelist"
   | "email_inbox"
   | "logs"
-  | "admin_updates";
+  | "admin_updates"
+  | "ai_assistant";
 
 export interface ActisRoleDefinition {
   key: string;
@@ -63,6 +64,7 @@ export interface ActisMenuItemDefinition {
   href: string;
   alwaysLocked?: boolean;
   adminLocked?: boolean;
+  adminOnly?: boolean;
 }
 
 export interface ActisMenuCategoryDefinition {
@@ -215,6 +217,13 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
       },
       { key: "logs", label: "Log Aplikasi", href: "/logs" },
       { key: "admin_updates", label: "Update & Changelog", href: "/admin/updates" },
+      {
+        key: "ai_assistant",
+        label: "ACTIS AI Assistant (Eksklusif Admin)",
+        href: "/ai-assistant",
+        adminLocked: true,
+        adminOnly: true,
+      },
     ],
   },
 ];
@@ -287,6 +296,7 @@ export function slugifyCustomRoleKey(
 export function isMenuLockedForRole(role: string, menuKey: MenuAccessKey): boolean {
   const item = ALL_ACTIS_MENU_ITEMS.find((m) => m.key === menuKey);
   if (!item) return false;
+  if (item.adminOnly) return true;
   if (item.alwaysLocked) return true;
   if (role === "admin" && item.adminLocked) return true;
   return false;
@@ -398,6 +408,14 @@ export function normalizeRoleMenuPermissions(
 
   const allowedSet = new Set<MenuAccessKey>(baseList);
   for (const item of ALL_ACTIS_MENU_ITEMS) {
+    if (item.adminOnly) {
+      if (role === "admin") {
+        allowedSet.add(item.key);
+      } else {
+        allowedSet.delete(item.key);
+      }
+      continue;
+    }
     if (isMenuLockedForRole(role, item.key)) {
       allowedSet.add(item.key);
     }
@@ -600,6 +618,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
   if (clean.startsWith("/backups")) return "backups";
   if (clean.startsWith("/tacacs")) return "tacacs";
 
+  if (clean.startsWith("/ai-assistant")) return "ai_assistant";
   if (clean.startsWith("/admin/sync")) return "admin_sync";
   if (clean.startsWith("/admin/updates")) return "admin_updates";
   if (clean === "/logs" || clean.startsWith("/logs/") || clean === "/admin/logs" || clean.startsWith("/admin/logs/")) {

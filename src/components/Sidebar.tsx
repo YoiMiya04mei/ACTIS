@@ -42,6 +42,7 @@ import {
   Mail,
   Inbox,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -54,7 +55,8 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const pathname = usePathname();
-  const { hasMenuAccess } = useCurrentUser();
+  const { currentUser, hasMenuAccess } = useCurrentUser();
+  const isAdministrator = currentUser?.role === "admin";
 
   const canAny = (keys: MenuAccessKey[]) => keys.some((k) => hasMenuAccess(k));
   const showLayananSection = canAny([
@@ -204,9 +206,10 @@ export function Sidebar({
 
           {/* Navigation Links Grouped by Section (Styled like Photo 2) */}
           <div className="p-3 space-y-4 flex-1 min-h-0 overflow-y-auto scrollbar-none">
-            {/* TOP NAVIGATION: DASHBOARD UTAMA */}
-            {hasMenuAccess("dashboard") && (
-              <div className="space-y-1">
+            {/* TOP NAVIGATION: DASHBOARD UTAMA & ACTIS AI ASSISTANT (ADMIN ONLY) */}
+            {(hasMenuAccess("dashboard") || (isAdministrator && hasMenuAccess("ai_assistant"))) && (
+              <div className="space-y-1.5">
+                {hasMenuAccess("dashboard") && (
                 <Link
                   href="/dashboard"
                   onClick={onCloseMobile}
@@ -228,6 +231,40 @@ export function Sidebar({
                     <span>Dashboard</span>
                   </div>
                 </Link>
+                )}
+
+                {isAdministrator && hasMenuAccess("ai_assistant") && (
+                <Link
+                  href="/ai-assistant"
+                  onClick={onCloseMobile}
+                  className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+                    pathname.startsWith("/ai-assistant")
+                      ? "bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 text-white font-bold shadow-sm shadow-indigo-500/25"
+                      : "text-slate-700 dark:text-slate-300 bg-violet-50/50 dark:bg-violet-950/20 border border-violet-200/60 dark:border-violet-800/50 hover:bg-violet-50 dark:hover:bg-violet-950/50 hover:text-violet-900 dark:hover:text-white"
+                  }`}
+                  title="ACTIS AI Assistant & Network Execution (Eksklusif Administrator)"
+                >
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <Sparkles
+                      className={`w-5 h-5 shrink-0 ${
+                        pathname.startsWith("/ai-assistant")
+                          ? "text-white"
+                          : "text-violet-600 dark:text-violet-400"
+                      }`}
+                    />
+                    <span className="truncate">ACTIS AI Assistant</span>
+                  </div>
+                  <span
+                    className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md shrink-0 ${
+                      pathname.startsWith("/ai-assistant")
+                        ? "bg-white/20 text-white"
+                        : "bg-violet-100 dark:bg-violet-900/70 text-violet-700 dark:text-violet-300"
+                    }`}
+                  >
+                    Admin
+                  </span>
+                </Link>
+                )}
               </div>
             )}
 

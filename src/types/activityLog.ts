@@ -27,6 +27,7 @@ export type ActivityType =
   | "TACACS_GROUP"
   | "TACACS_CLIENT"
   | "TACACS_CONFIG"
+  | "AI_NETWORK_EXEC"
   | "UPDATE_DATA"
   | "DELETE_DATA"
   | "SYSTEM";
