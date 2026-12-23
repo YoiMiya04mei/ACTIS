@@ -24,12 +24,33 @@ import {
   Cpu,
   MessageSquare,
   Wrench,
+  ImagePlus,
+  X,
+  Archive,
+  Save,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { AiSettingsModal } from "@/components/ai/AiSettingsModal";
 import { AiMarkdownRenderer } from "@/components/ai/AiMarkdownRenderer";
 import type { AiProviderType, SafeAiSettings } from "@/lib/aiSettingsStore";
-import type { AiPendingCommandAction, AiToolTrace } from "@/lib/aiTools";
+import type {
+  AiPendingCommandAction,
+  AiPendingDevicePayload,
+  AiToolTrace,
+} from "@/lib/aiTools";
+import {
+  ALLOWED_AI_IMAGE_MIMES,
+  MAX_AI_IMAGE_BYTES,
+  MAX_AI_IMAGES_PER_MESSAGE,
+} from "@/lib/aiImageUtils";
+
+interface UploadedChatImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
 
 interface NetworkDeviceOption {
   id: string;
@@ -55,6 +76,7 @@ interface ChatMessageItem {
   id: string;
   role: "user" | "assistant";
   content: string;
+  images?: UploadedChatImage[];
   createdAt: string;
   provider?: AiProviderType;
   model?: string;
@@ -62,6 +84,33 @@ interface ChatMessageItem {
   pendingApprovals?: AiPendingCommandAction[];
   tokensUsed?: number | null;
   isError?: boolean;
+}
+
+function formatHttpHtmlError(status: number, rawText: string): string {
+  const cleanTitle = rawText.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim();
+  if (status === 504 || /504|gateway time-?out/i.test(rawText)) {
+    return "Koneksi melewati batas waktu server/proxy (HTTP 504 Gateway Timeout). Pastikan perangkat SSH dapat dijangkau atau ulangi permintaan.";
+  }
+  if (status === 502 || /502|bad gateway/i.test(rawText)) {
+    return "Server aplikasi sedang tidak merespons (HTTP 502 Bad Gateway). Silakan cek status container ACTIS.";
+  }
+  return `Server mengembalikan respons HTML non-JSON (HTTP ${status}${cleanTitle ? `: ${cleanTitle}` : ""}).`;
+}
+
+async function parseJsonSafe(res: Response): Promise<any> {
+  const contentType = res.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    return res.json();
+  }
+  const text = await res.text().catch(() => "");
+  if (text.trim().startsWith("<")) {
+    throw new Error(formatHttpHtmlError(res.status, text));
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(text.slice(0, 220) || `HTTP ${res.status} respons tidak valid.`);
+  }
 }
 
 const STARTER_PROMPTS = [
@@ -119,12 +168,23 @@ export default function ActisAiAssistantPage() {
   // Chat State
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [inputMessage, setInputMessage] = useState("");
+  const [pendingImages, setPendingImages] = useState<UploadedChatImage[]>([]);
+  const [lightboxImage, setLightboxImage] = useState<UploadedChatImage | null>(null);
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [sendingChat, setSendingChat] = useState(false);
+  const [streamingStatus, setStreamingStatus] = useState<string>("");
+  const [streamingTraces, setStreamingTraces] = useState<AiToolTrace[]>([]);
   const [geminiInteractionId, setGeminiInteractionId] = useState<string | null>(null);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [approvalStates, setApprovalStates] = useState<
     Record<string, ApprovalExecutionState>
   >({});
+  const [approvalCmdDrafts, setApprovalCmdDrafts] = useState<Record<string, string>>({});
+  const [approvalDeviceDrafts, setApprovalDeviceDrafts] = useState<
+    Record<string, AiPendingDevicePayload & { password?: string }>
+  >({});
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Direct SSH & Ping Console State
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
@@ -208,43 +268,231 @@ export default function ActisAiAssistantPage() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sendingChat]);
 
+  const refreshDevicesOnly = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const devRes = await fetch("/api/ai/execute-device", { cache: "no-store" });
+      if (devRes.ok) {
+        const dJson = await parseJsonSafe(devRes);
+        if (dJson?.success && Array.isArray(dJson.devices)) {
+          setDevices(dJson.devices);
+          const firstSsh = dJson.devices.find(
+            (d: NetworkDeviceOption) => d.protocol === "ssh"
+          );
+          if (firstSsh) {
+            setSelectedDeviceId((prev) => prev || firstSsh.id);
+          }
+        }
+      }
+    } catch {
+      // ignore refresh failures
+    }
+  }, [isAdmin]);
+
+  const addImageFiles = useCallback(
+    async (files: FileList | File[]) => {
+      setUploadError(null);
+      const list = Array.from(files || []);
+      if (list.length === 0) return;
+
+      const availableSlots = Math.max(0, MAX_AI_IMAGES_PER_MESSAGE - pendingImages.length);
+      if (availableSlots === 0) {
+        setUploadError(`Maksimum ${MAX_AI_IMAGES_PER_MESSAGE} foto per pesan.`);
+        return;
+      }
+
+      const toProcess = list.slice(0, availableSlots);
+      const loaded: UploadedChatImage[] = [];
+
+      for (const file of toProcess) {
+        if (!ALLOWED_AI_IMAGE_MIMES.has(file.type)) {
+          setUploadError(
+            `Format '${file.name}' tidak didukung. Gunakan PNG, JPG, WEBP, atau GIF.`
+          );
+          continue;
+        }
+        if (file.size > MAX_AI_IMAGE_BYTES) {
+          setUploadError(`Ukuran '${file.name}' melebihi batas maksimum 5 MB.`);
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Gagal membaca file."));
+          reader.readAsDataURL(file);
+        }).catch(() => "");
+
+        if (dataUrl) {
+          loaded.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name || "screenshot.png",
+            mimeType: file.type,
+            dataUrl,
+            sizeBytes: file.size,
+          });
+        }
+      }
+
+      if (loaded.length > 0) {
+        setPendingImages((prev) =>
+          [...prev, ...loaded].slice(0, MAX_AI_IMAGES_PER_MESSAGE)
+        );
+      }
+    },
+    [pendingImages.length]
+  );
+
   const sendChatMessage = async (overridePrompt?: string) => {
-    const text = (overridePrompt ?? inputMessage).trim();
-    if (!text || sendingChat || !isAdmin) return;
+    const rawText = (overridePrompt ?? inputMessage).trim();
+    const attached = overridePrompt ? [] : pendingImages;
+    if ((!rawText && attached.length === 0) || sendingChat || !isAdmin) return;
+
+    const text =
+      rawText ||
+      "Tolong analisis foto/screenshot ini secara detail dan bantu tindakan yang diperlukan.";
 
     const userMsg: ChatMessageItem = {
       id: `user-${Date.now()}`,
       role: "user",
       content: text,
+      images: attached.length > 0 ? attached : undefined,
       createdAt: new Date().toISOString(),
     };
 
     const historySnapshot = messages.slice(-14).map((m) => ({
       role: m.role,
-      content: m.content,
+      content:
+        m.images && m.images.length > 0
+          ? `${m.content}\n[Lampiran: ${m.images.length} foto]`
+          : m.content,
     }));
 
     setMessages((prev) => [...prev, userMsg]);
-    if (!overridePrompt) setInputMessage("");
+    if (!overridePrompt) {
+      setInputMessage("");
+      setPendingImages([]);
+      setUploadError(null);
+    }
     setSendingChat(true);
+    setStreamingStatus("Menghubungi ACTIS AI...");
+    setStreamingTraces([]);
+
+    const registerApprovals = (nextApprovals: AiPendingCommandAction[]) => {
+      if (nextApprovals.length === 0) return;
+      setApprovalStates((prev) => {
+        const updated = { ...prev };
+        for (const a of nextApprovals) {
+          if (!updated[a.id]) updated[a.id] = { status: "pending" };
+        }
+        return updated;
+      });
+      setApprovalCmdDrafts((prev) => {
+        const updated = { ...prev };
+        for (const a of nextApprovals) {
+          if ((!a.actionType || a.actionType === "cli_exec") && updated[a.id] === undefined) {
+            updated[a.id] = a.commands.join("\n");
+          }
+        }
+        return updated;
+      });
+      setApprovalDeviceDrafts((prev) => {
+        const updated = { ...prev };
+        for (const a of nextApprovals) {
+          if (
+            (a.actionType === "device_create" || a.actionType === "device_update") &&
+            a.devicePayload &&
+            !updated[a.id]
+          ) {
+            updated[a.id] = { ...a.devicePayload, password: "" };
+          }
+        }
+        return updated;
+      });
+    };
 
     try {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
         body: JSON.stringify({
           message: text,
           history: historySnapshot,
           previousInteractionId: geminiInteractionId,
+          stream: true,
+          images: attached.map((img) => ({
+            name: img.name,
+            mimeType: img.mimeType,
+            dataBase64: img.dataUrl,
+          })),
         }),
       });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error || "Gagal memproses permintaan AI.");
+      const contentType = res.headers.get("content-type") || "";
+      let data: any = null;
+
+      if (contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          let boundaryIdx = buffer.indexOf("\n\n");
+          while (boundaryIdx !== -1) {
+            const rawEvent = buffer.slice(0, boundaryIdx);
+            buffer = buffer.slice(boundaryIdx + 2);
+            boundaryIdx = buffer.indexOf("\n\n");
+
+            const lines = rawEvent.split(/\r?\n/);
+            let eventName = "message";
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith("event:")) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (dataLines.length === 0) continue;
+
+            let payload: any = null;
+            try {
+              payload = JSON.parse(dataLines.join("\n"));
+            } catch {
+              continue;
+            }
+
+            if (eventName === "status" && payload?.message) {
+              setStreamingStatus(String(payload.message));
+            } else if (eventName === "trace" && payload?.trace) {
+              setStreamingTraces((prev) => [...prev, payload.trace as AiToolTrace]);
+            } else if (eventName === "done" && payload?.data) {
+              data = payload.data;
+            } else if (eventName === "error") {
+              throw new Error(payload?.error || "Gagal memproses permintaan AI.");
+            }
+          }
+        }
+
+        if (!data) {
+          throw new Error(
+            "Koneksi streaming AI terputus sebelum balasan selesai. Silakan coba ulang."
+          );
+        }
+      } else {
+        const json = await parseJsonSafe(res);
+        if (!res.ok || !json.success) {
+          throw new Error(json?.error || "Gagal memproses permintaan AI.");
+        }
+        data = json.data;
       }
 
-      const data = json.data;
       if (data.interactionId) {
         setGeminiInteractionId(data.interactionId);
       }
@@ -254,17 +502,7 @@ export default function ActisAiAssistantPage() {
       )
         ? data.pendingApprovals
         : [];
-      if (nextApprovals.length > 0) {
-        setApprovalStates((prev) => {
-          const updated = { ...prev };
-          for (const a of nextApprovals) {
-            if (!updated[a.id]) {
-              updated[a.id] = { status: "pending" };
-            }
-          }
-          return updated;
-        });
-      }
+      registerApprovals(nextApprovals);
 
       const assistantMsg: ChatMessageItem = {
         id: `ai-${Date.now()}`,
@@ -295,6 +533,8 @@ export default function ActisAiAssistantPage() {
       ]);
     } finally {
       setSendingChat(false);
+      setStreamingStatus("");
+      setStreamingTraces([]);
     }
   };
 
@@ -305,17 +545,59 @@ export default function ActisAiAssistantPage() {
     }));
 
     try {
+      if (action.actionType === "device_create" || action.actionType === "device_update") {
+        const draft = approvalDeviceDrafts[action.id] || action.devicePayload;
+        if (!draft) throw new Error("Data perangkat tidak ditemukan.");
+
+        const res = await fetch("/api/ai/execute-device", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: action.actionType === "device_create" ? "create_device" : "update_device",
+            deviceId: action.actionType === "device_update" ? action.deviceId : undefined,
+            ...draft,
+            confirmed: true,
+          }),
+        });
+        const json = await parseJsonSafe(res);
+        if (!res.ok || !json.success) {
+          throw new Error(json?.error || "Gagal menyimpan perangkat.");
+        }
+
+        await refreshDevicesOnly();
+        setApprovalStates((prev) => ({
+          ...prev,
+          [action.id]: {
+            status: "executed",
+            output: json.message || "Data perangkat berhasil disimpan ke Backup Config.",
+          },
+        }));
+        return;
+      }
+
+      const editedText =
+        approvalCmdDrafts[action.id] !== undefined
+          ? approvalCmdDrafts[action.id]
+          : action.commands.join("\n");
+      const editedCommands = editedText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (editedCommands.length === 0) {
+        throw new Error("Perintah CLI tidak boleh kosong.");
+      }
+
       const res = await fetch("/api/ai/execute-device", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "exec",
           deviceId: action.deviceId,
-          commands: action.commands,
+          commands: editedCommands,
           confirmed: true,
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json.success) {
         throw new Error(json?.error || "Eksekusi perintah SSH gagal.");
       }
@@ -333,7 +615,7 @@ export default function ActisAiAssistantPage() {
         ...prev,
         [action.id]: {
           status: "error",
-          error: err instanceof Error ? err.message : "Eksekusi SSH gagal.",
+          error: err instanceof Error ? err.message : "Eksekusi gagal.",
         },
       }));
     }
@@ -356,7 +638,7 @@ export default function ActisAiAssistantPage() {
           confirmed,
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (res.status === 409 && json?.code === "CONFIRMATION_REQUIRED") {
         setConsoleConfirmPending({
           riskLevel: json.riskLevel,
@@ -399,7 +681,7 @@ export default function ActisAiAssistantPage() {
           deviceId: selectedDeviceId,
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json.success) {
         throw new Error(json?.error || "Tes SSH gagal.");
       }
@@ -409,6 +691,39 @@ export default function ActisAiAssistantPage() {
       setConsoleMeta(`Tes SSH • ${json.data?.durationMs ?? 0} ms`);
     } catch (err: unknown) {
       setConsoleError(err instanceof Error ? err.message : "Tes SSH gagal.");
+    } finally {
+      setConsoleRunning(false);
+    }
+  };
+
+  const handleConsolePullBackup = async () => {
+    if (!selectedDeviceId || consoleRunning) return;
+    setConsoleRunning(true);
+    setConsoleError(null);
+    setConsoleConfirmPending(null);
+    try {
+      const res = await fetch("/api/ai/execute-device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "pull_backup",
+          deviceId: selectedDeviceId,
+        }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error || "Tarik backup config gagal.");
+      }
+      const b = json.data?.backup;
+      setConsoleOutput(
+        `Backup config berhasil disimpan ke database Backup Config.\nDevice: ${json.data?.deviceName || selectedDevice?.name || "-"}\nBaris: ${b?.line_count ?? 0}\nPerubahan: ${b?.changed_from_prev ? `+${b?.diff_added ?? 0} / -${b?.diff_removed ?? 0}` : "Tidak berubah"}`
+      );
+      setConsoleMeta(`Backup Tersimpan • ${b?.line_count ?? 0} baris`);
+      await refreshDevicesOnly();
+    } catch (err: unknown) {
+      setConsoleError(
+        err instanceof Error ? err.message : "Gagal menarik backup config."
+      );
     } finally {
       setConsoleRunning(false);
     }
@@ -428,7 +743,7 @@ export default function ActisAiAssistantPage() {
           target: pingTarget.trim(),
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json.success) {
         throw new Error(json?.error || "Ping gagal.");
       }
@@ -601,11 +916,40 @@ export default function ActisAiAssistantPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* LEFT: AI Chat Workspace */}
         <div
-          className={`xl:col-span-7 2xl:col-span-8 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-sm flex flex-col overflow-hidden ${
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              setIsDraggingImages(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+            setIsDraggingImages(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingImages(false);
+            if (e.dataTransfer?.files?.length) {
+              addImageFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`relative xl:col-span-7 2xl:col-span-8 bg-white dark:bg-slate-900 border ${
+            isDraggingImages
+              ? "border-indigo-500 ring-2 ring-indigo-500/30"
+              : "border-slate-200/90 dark:border-slate-800"
+          } rounded-2xl shadow-sm flex flex-col overflow-hidden ${
             mobileTab === "chat" ? "flex" : "hidden xl:flex"
           }`}
           style={{ minHeight: "640px", maxHeight: "78vh" }}
         >
+          {isDraggingImages && (
+            <div className="absolute inset-0 z-20 bg-indigo-600/10 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+              <div className="px-5 py-3 rounded-2xl bg-indigo-600 text-white text-xs sm:text-sm font-bold shadow-lg flex items-center gap-2">
+                <ImagePlus className="w-5 h-5" />
+                <span>Lepas foto/screenshot di sini untuk dianalisis AI</span>
+              </div>
+            </div>
+          )}
           {/* Message Feed */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {messages.length === 0 ? (
@@ -654,9 +998,30 @@ export default function ActisAiAssistantPage() {
                     }`}
                   >
                     {msg.role === "user" ? (
-                      <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
-                        {msg.content}
-                      </p>
+                      <div className="space-y-2">
+                        {msg.images && msg.images.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {msg.images.map((img) => (
+                              <button
+                                key={img.id}
+                                type="button"
+                                onClick={() => setLightboxImage(img)}
+                                className="rounded-xl overflow-hidden border border-white/25 hover:opacity-90 transition cursor-pointer bg-black/20"
+                                title={`Perbesar ${img.name}`}
+                              >
+                                <img
+                                  src={img.dataUrl}
+                                  alt={img.name}
+                                  className="w-28 h-24 sm:w-36 sm:h-28 object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
+                          {msg.content}
+                        </p>
+                      </div>
                     ) : (
                       <>
                         {/* Tool Execution Traces */}
@@ -736,44 +1101,61 @@ export default function ActisAiAssistantPage() {
                           onLoadCommandToConsole={handleLoadCommandFromAi}
                         />
 
-                        {/* Pending Command Approval Cards */}
+                        {/* Pending Command / Device Write Approval Cards */}
                         {msg.pendingApprovals && msg.pendingApprovals.length > 0 && (
                           <div className="space-y-2.5 pt-2">
                             {msg.pendingApprovals.map((act) => {
                               const st = approvalStates[act.id] || {
                                 status: "pending",
                               };
+                              const isDeviceAction =
+                                act.actionType === "device_create" ||
+                                act.actionType === "device_update";
+                              const devDraft =
+                                approvalDeviceDrafts[act.id] || act.devicePayload;
+
                               return (
                                 <div
                                   key={act.id}
                                   className={`rounded-xl border p-3 space-y-2.5 text-xs ${
                                     act.riskLevel === "critical"
                                       ? "bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800"
+                                      : isDeviceAction
+                                      ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800"
                                       : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800"
                                   }`}
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
-                                      <ShieldAlert
-                                        className={`w-4 h-4 shrink-0 ${
-                                          act.riskLevel === "critical"
-                                            ? "text-rose-600"
-                                            : "text-amber-600"
-                                        }`}
-                                      />
+                                      {isDeviceAction ? (
+                                        <Save className="w-4 h-4 shrink-0 text-indigo-600" />
+                                      ) : (
+                                        <ShieldAlert
+                                          className={`w-4 h-4 shrink-0 ${
+                                            act.riskLevel === "critical"
+                                              ? "text-rose-600"
+                                              : "text-amber-600"
+                                          }`}
+                                        />
+                                      )}
                                       <span>
-                                        Persetujuan Eksekusi CLI: {act.deviceName} (
-                                        {act.host}:{act.port})
+                                        {act.actionType === "device_create"
+                                          ? `Persetujuan Tambah Perangkat: ${act.deviceName}`
+                                          : act.actionType === "device_update"
+                                          ? `Persetujuan Update Perangkat: ${act.deviceName}`
+                                          : `Persetujuan Eksekusi CLI: ${act.deviceName} (${act.host}:${act.port})`}
                                       </span>
                                     </div>
                                     <span
                                       className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
                                         act.riskLevel === "critical"
                                           ? "bg-rose-600 text-white"
+                                          : isDeviceAction
+                                          ? "bg-indigo-600 text-white"
                                           : "bg-amber-500 text-white"
                                       }`}
                                     >
-                                      {act.riskLevel}
+                                      {isDeviceAction ? act.actionType : act.riskLevel}
                                     </span>
                                   </div>
 
@@ -783,9 +1165,122 @@ export default function ActisAiAssistantPage() {
                                     </p>
                                   )}
 
-                                  <pre className="p-2.5 rounded-lg bg-slate-950 text-amber-300 font-mono text-[11px] overflow-x-auto">
-                                    {act.commands.join("\n")}
-                                  </pre>
+                                  {isDeviceAction && devDraft ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                                      <input
+                                        type="text"
+                                        value={devDraft.name}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: { ...devDraft, name: e.target.value },
+                                          }))
+                                        }
+                                        placeholder="Nama Perangkat"
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                      />
+                                      <input
+                                        type="text"
+                                        value={devDraft.host}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: { ...devDraft, host: e.target.value },
+                                          }))
+                                        }
+                                        placeholder="Host / IP"
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+                                      />
+                                      <input
+                                        type="number"
+                                        value={devDraft.port}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: {
+                                              ...devDraft,
+                                              port: parseInt(e.target.value, 10) || 22,
+                                            },
+                                          }))
+                                        }
+                                        placeholder="Port SSH"
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+                                      />
+                                      <select
+                                        value={devDraft.vendor}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: { ...devDraft, vendor: e.target.value },
+                                          }))
+                                        }
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                      >
+                                        <option value="mikrotik">MikroTik</option>
+                                        <option value="huawei">Huawei VRP/OLT</option>
+                                        <option value="cisco">Cisco IOS/NX-OS</option>
+                                        <option value="juniper">Juniper Junos</option>
+                                        <option value="custom">Custom</option>
+                                      </select>
+                                      <input
+                                        type="text"
+                                        value={devDraft.username || ""}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: { ...devDraft, username: e.target.value },
+                                          }))
+                                        }
+                                        placeholder="Username SSH"
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+                                      />
+                                      <input
+                                        type="password"
+                                        value={(devDraft as any).password || ""}
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalDeviceDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: { ...devDraft, password: e.target.value },
+                                          }))
+                                        }
+                                        placeholder={
+                                          act.actionType === "device_update"
+                                            ? "Password baru (kosongkan jika tetap)"
+                                            : "Password SSH perangkat"
+                                        }
+                                        autoComplete="new-password"
+                                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1">
+                                      <label className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                                        Perintah CLI (dapat diedit sebelum dieksekusi):
+                                      </label>
+                                      <textarea
+                                        rows={Math.min(8, Math.max(2, act.commands.length + 1))}
+                                        value={
+                                          approvalCmdDrafts[act.id] !== undefined
+                                            ? approvalCmdDrafts[act.id]
+                                            : act.commands.join("\n")
+                                        }
+                                        disabled={st.status !== "pending"}
+                                        onChange={(e) =>
+                                          setApprovalCmdDrafts((prev) => ({
+                                            ...prev,
+                                            [act.id]: e.target.value,
+                                          }))
+                                        }
+                                        className="w-full p-2.5 rounded-lg bg-slate-950 text-amber-300 font-mono text-[11px] border border-slate-700 outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-70"
+                                      />
+                                    </div>
+                                  )}
 
                                   {st.status === "pending" && (
                                     <div className="flex flex-wrap items-center gap-2">
@@ -796,8 +1291,17 @@ export default function ActisAiAssistantPage() {
                                         }
                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs cursor-pointer transition"
                                       >
-                                        <Play className="w-3.5 h-3.5" />
-                                        <span>Konfirmasi &amp; Eksekusi via SSH</span>
+                                        {isDeviceAction ? (
+                                          <>
+                                            <Save className="w-3.5 h-3.5" />
+                                            <span>Konfirmasi &amp; Simpan Perangkat</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Play className="w-3.5 h-3.5" />
+                                            <span>Konfirmasi &amp; Eksekusi via SSH</span>
+                                          </>
+                                        )}
                                       </button>
                                       <button
                                         type="button"
@@ -817,7 +1321,11 @@ export default function ActisAiAssistantPage() {
                                   {st.status === "executing" && (
                                     <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300">
                                       <Loader2 className="w-4 h-4 animate-spin" />
-                                      <span>Mengeksekusi perintah di {act.host}...</span>
+                                      <span>
+                                        {isDeviceAction
+                                          ? `Menyimpan data ${act.deviceName}...`
+                                          : `Mengeksekusi perintah di ${act.host}...`}
+                                      </span>
                                     </div>
                                   )}
 
@@ -838,25 +1346,29 @@ export default function ActisAiAssistantPage() {
                                       <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                                         <CheckCircle2 className="w-3.5 h-3.5" />
                                         <span>
-                                          Berhasil dieksekusi ({st.durationMs ?? 0} ms)
+                                          {isDeviceAction
+                                            ? st.output || "Berhasil disimpan ke Backup Config."
+                                            : `Berhasil dieksekusi (${st.durationMs ?? 0} ms)`}
                                         </span>
                                       </div>
-                                      {st.output && (
-                                        <pre className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10px] overflow-x-auto max-h-48">
-                                          {st.output}
-                                        </pre>
+                                      {!isDeviceAction && st.output && (
+                                        <>
+                                          <pre className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10px] overflow-x-auto max-h-48">
+                                            {st.output}
+                                          </pre>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              sendChatMessage(
+                                                `Berikut hasil eksekusi perintah pada perangkat ${act.deviceName} (${act.host}):\n\`\`\`\n${st.output}\n\`\`\`\nTolong analisis hasilnya.`
+                                              )
+                                            }
+                                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                                          >
+                                            Analisis Hasil oleh AI
+                                          </button>
+                                        </>
                                       )}
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          sendChatMessage(
-                                            `Berikut hasil eksekusi perintah pada perangkat ${act.deviceName} (${act.host}):\n\`\`\`\n${st.output}\n\`\`\`\nTolong analisis hasilnya.`
-                                          )
-                                        }
-                                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
-                                      >
-                                        Analisis Hasil oleh AI
-                                      </button>
                                     </div>
                                   )}
                                 </div>
@@ -884,9 +1396,26 @@ export default function ActisAiAssistantPage() {
 
             {sendingChat && (
               <div className="flex justify-start">
-                <div className="rounded-2xl px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                  <span>ACTIS AI sedang berpikir &amp; memeriksa perangkat/data...</span>
+                <div className="rounded-2xl px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 max-w-md">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+                    <span>
+                      {streamingStatus || "ACTIS AI sedang berpikir & memeriksa perangkat..."}
+                    </span>
+                  </div>
+                  {streamingTraces.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-slate-200/80 dark:border-slate-700">
+                      {streamingTraces.map((tr) => (
+                        <div
+                          key={tr.id}
+                          className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                          <span className="truncate">{tr.summary}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -901,24 +1430,113 @@ export default function ActisAiAssistantPage() {
             }}
             className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 space-y-2"
           >
+            {uploadError && (
+              <div className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-200 flex items-center justify-between gap-2">
+                <span>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {pendingImages.length > 0 && (
+              <div className="flex flex-wrap gap-2 pb-1">
+                {pendingImages.map((img) => (
+                  <div
+                    key={img.id}
+                    className="relative group rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-1 pr-6 flex items-center gap-2 text-[10px]"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="w-10 h-10 rounded-lg object-cover shrink-0"
+                    />
+                    <div className="max-w-[120px]">
+                      <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {img.name}
+                      </div>
+                      <div className="text-slate-400">
+                        {Math.max(1, Math.round(img.sizeBytes / 1024))} KB
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
+                      }
+                      className="absolute top-1 right-1 p-0.5 rounded-full bg-slate-200 dark:bg-slate-800 hover:bg-rose-500 hover:text-white text-slate-600 dark:text-slate-300 cursor-pointer transition"
+                      title="Hapus foto"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  addImageFiles(e.target.files);
+                }
+                e.target.value = "";
+              }}
+            />
+
             <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={sendingChat || pendingImages.length >= MAX_AI_IMAGES_PER_MESSAGE}
+                className="p-3 rounded-xl bg-white dark:bg-slate-950 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 border border-slate-300 dark:border-slate-700 shadow-2xs cursor-pointer disabled:opacity-50 shrink-0 transition"
+                title="Upload foto / screenshot (maks. 4 foto, PNG/JPG/WEBP/GIF ≤ 5 MB)"
+              >
+                <ImagePlus className="w-4 h-4" />
+              </button>
               <textarea
                 rows={2}
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  const pastedImages: File[] = [];
+                  for (let i = 0; i < items.length; i++) {
+                    const it = items[i];
+                    if (it.kind === "file" && it.type.startsWith("image/")) {
+                      const f = it.getAsFile();
+                      if (f) pastedImages.push(f);
+                    }
+                  }
+                  if (pastedImages.length > 0) {
+                    e.preventDefault();
+                    addImageFiles(pastedImages);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     sendChatMessage();
                   }
                 }}
-                placeholder="Tanya tentang fitur ACTIS, suruh AI cek/eksekusi router MikroTik/Huawei/Cisco, atau tanyakan hal umum lainnya..."
+                placeholder="Tanya fitur ACTIS, suruh AI lihat/tulis/eksekusi perangkat, atau paste/upload foto..."
                 className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
                 disabled={sendingChat}
               />
               <button
                 type="submit"
-                disabled={sendingChat || !inputMessage.trim()}
+                disabled={
+                  sendingChat || (!inputMessage.trim() && pendingImages.length === 0)
+                }
                 className="px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 transition"
               >
                 {sendingChat ? (
@@ -929,9 +1547,9 @@ export default function ActisAiAssistantPage() {
                 <span className="hidden sm:inline">Kirim</span>
               </button>
             </div>
-            <div className="text-[10px] text-slate-400 flex items-center justify-between">
-              <span>Enter untuk kirim • Shift+Enter untuk baris baru</span>
-              <span>Hanya Administrator dapat mengeksekusi tool jaringan</span>
+            <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
+              <span>Enter kirim • Shift+Enter baris baru • Ctrl+V / Drag foto</span>
+              <span>Hanya Administrator dapat mengeksekusi &amp; menulis perangkat</span>
             </div>
           </form>
         </div>
@@ -998,9 +1616,19 @@ export default function ActisAiAssistantPage() {
                 type="button"
                 onClick={handleConsoleTestSsh}
                 disabled={!selectedDeviceId || consoleRunning}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
               >
                 Tes SSH
+              </button>
+              <button
+                type="button"
+                onClick={handleConsolePullBackup}
+                disabled={!selectedDeviceId || consoleRunning}
+                className="px-2.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0 inline-flex items-center gap-1"
+                title="Tarik & simpan snapshot backup terbaru ke database Backup Config"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Backup</span>
               </button>
             </div>
           </div>
@@ -1164,6 +1792,35 @@ export default function ActisAiAssistantPage() {
           )}
         </div>
       </div>
+
+      {/* Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative max-w-4xl max-h-[90vh] bg-slate-900 rounded-2xl border border-slate-700 overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 text-xs text-slate-200">
+              <span className="font-semibold truncate">{lightboxImage.name}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.dataUrl}
+              alt={lightboxImage.name}
+              className="max-w-full max-h-[82vh] object-contain bg-black"
+            />
+          </div>
+        </div>
+      )}
 
       {/* AI Settings Modal */}
       <AiSettingsModal

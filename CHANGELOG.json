@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.72",
+      "date": "2026-12-23T16:04:40+07:00",
+      "title": "Upload Foto, Streaming SSE & Tool Baca/Tulis/Backup Perangkat pada ACTIS AI",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan upload foto/screenshot multimodal di chat ACTIS AI (tombol file, tempel Ctrl+V, drag & drop, pratinjau thumbnail, dan modal lightbox) dengan validasi magic-byte PNG/JPG/WEBP/GIF maks 4 gambar (5 MB) untuk Gemini, OpenAI/Compatible, dan Anthropic."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan 4 tool AI baru untuk baca/tulis/backup perangkat jaringan: get_device_backup_history, pull_device_backup, create_network_device, dan update_network_device beserta kartu konfirmasi Administrator yang dapat diedit (termasuk form tambah/edit perangkat dengan password terenkripsi AES-256-GCM) serta tombol Backup di konsol kanan."
+        },
+        {
+          "type": "fix",
+          "text": "Atasi error 'Unexpected token <' HTML timeout saat AI login/eksekusi SSH ke perangkat dengan streaming progres SSE real-time (heartbeat 7 detik dan X-Accel-Buffering: no), timeout SSH lebih cepat (10s connect / 25s exec), live trace streaming untuk seluruh tool, serta parser JSON aman pada frontend."
+        },
+        {
+          "type": "security",
+          "text": "Pertahankan pembatasan akses khusus Administrator, validasi SSRF pada aksi pull_backup/create_device/update_device, dan validasi magic-byte file gambar di sisi server."
+        }
+      ]
+    },
+    {
       "version": "1.2.71",
       "date": "2026-12-23T15:10:00+07:00",
       "title": "ACTIS AI Assistant Eksklusif Administrator & Eksekusi Perangkat Network",

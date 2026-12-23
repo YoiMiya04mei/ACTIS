@@ -12,6 +12,7 @@ import {
   type AiToolExecutionContext,
   type AiToolTrace,
 } from "@/lib/aiTools";
+import type { ValidatedAiImage } from "@/lib/aiImageUtils";
 
 export interface AiChatHistoryMessage {
   role: "user" | "assistant";
@@ -67,6 +68,7 @@ async function runGeminiInteractionTurn(params: {
   systemInstruction: string;
   history: AiChatHistoryMessage[];
   userMessage: string;
+  images: ValidatedAiImage[];
   previousInteractionId?: string | null;
   ctx: AiToolExecutionContext;
 }): Promise<{ reply: string; interactionId: string | null; tokensUsed: number | null }> {
@@ -79,8 +81,28 @@ async function runGeminiInteractionTurn(params: {
     parameters: t.parameters,
   }));
 
+  const buildGeminiInput = (text: string) => {
+    if (params.images.length === 0) return text;
+    return [
+      { type: "text" as const, text },
+      ...params.images.map((img) => ({
+        type: "image" as const,
+        data: img.base64,
+        mime_type: img.mimeType,
+      })),
+    ];
+  };
+
   let interaction: any;
   let totalTokens: number | null = null;
+
+  params.ctx.onProgress?.({
+    type: "status",
+    message:
+      params.images.length > 0
+        ? `Mengirim pesan & ${params.images.length} gambar ke ${params.model}...`
+        : `Menghubungi ${params.model}...`,
+  });
 
   const startWithFullContext = async () =>
     ai.interactions.create({
@@ -88,7 +110,9 @@ async function runGeminiInteractionTurn(params: {
       system_instruction: params.systemInstruction,
       tools: geminiTools,
       store: true,
-      input: buildConversationTranscriptPrompt(params.history, params.userMessage),
+      input: buildGeminiInput(
+        buildConversationTranscriptPrompt(params.history, params.userMessage)
+      ),
     });
 
   if (params.previousInteractionId) {
@@ -99,7 +123,7 @@ async function runGeminiInteractionTurn(params: {
         tools: geminiTools,
         store: true,
         previous_interaction_id: params.previousInteractionId,
-        input: params.userMessage,
+        input: buildGeminiInput(params.userMessage),
       });
     } catch {
       // Previous interaction expired or switched model/key — replay compact transcript cleanly
@@ -140,6 +164,11 @@ async function runGeminiInteractionTurn(params: {
       });
     }
 
+    params.ctx.onProgress?.({
+      type: "status",
+      message: `Menganalisis hasil tool bersama ${params.model}...`,
+    });
+
     interaction = await ai.interactions.create({
       model: params.model,
       system_instruction: params.systemInstruction,
@@ -172,6 +201,7 @@ async function runOpenAiCompatibleTurn(params: {
   systemInstruction: string;
   history: AiChatHistoryMessage[];
   userMessage: string;
+  images: ValidatedAiImage[];
   ctx: AiToolExecutionContext;
 }): Promise<{ reply: string; tokensUsed: number | null }> {
   const endpoint = `${params.baseUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -184,14 +214,30 @@ async function runOpenAiCompatibleTurn(params: {
     },
   }));
 
+  const userContent: any =
+    params.images.length > 0
+      ? [
+          { type: "text", text: params.userMessage },
+          ...params.images.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+          })),
+        ]
+      : params.userMessage;
+
   const messages: any[] = [
     { role: "system", content: params.systemInstruction },
     ...params.history.slice(-10).map((m) => ({
       role: m.role,
       content: m.content,
     })),
-    { role: "user", content: params.userMessage },
+    { role: "user", content: userContent },
   ];
+
+  params.ctx.onProgress?.({
+    type: "status",
+    message: `Menghubungi ${params.model}...`,
+  });
 
   let totalTokens: number | null = null;
   let lastAssistantText = "";
@@ -277,6 +323,7 @@ async function runAnthropicTurn(params: {
   systemInstruction: string;
   history: AiChatHistoryMessage[];
   userMessage: string;
+  images: ValidatedAiImage[];
   ctx: AiToolExecutionContext;
 }): Promise<{ reply: string; tokensUsed: number | null }> {
   const endpoint = `${params.baseUrl.replace(/\/+$/, "")}/v1/messages`;
@@ -286,13 +333,29 @@ async function runAnthropicTurn(params: {
     input_schema: t.parameters,
   }));
 
+  const userContent: any =
+    params.images.length > 0
+      ? [
+          ...params.images.map((img) => ({
+            type: "image",
+            source: { type: "base64", media_type: img.mimeType, data: img.base64 },
+          })),
+          { type: "text", text: params.userMessage },
+        ]
+      : params.userMessage;
+
   const messages: any[] = [
     ...params.history.slice(-10).map((m) => ({
       role: m.role,
       content: m.content,
     })),
-    { role: "user", content: params.userMessage },
+    { role: "user", content: userContent },
   ];
+
+  params.ctx.onProgress?.({
+    type: "status",
+    message: `Menghubungi ${params.model}...`,
+  });
 
   let totalTokens: number | null = null;
   let lastText = "";
@@ -365,6 +428,7 @@ async function runAnthropicTurn(params: {
 export async function runActisAiChat(params: {
   message: string;
   history: AiChatHistoryMessage[];
+  images?: ValidatedAiImage[];
   previousInteractionId?: string | null;
   adminUser: {
     id: string;
@@ -374,6 +438,11 @@ export async function runActisAiChat(params: {
   };
   clientIp: string;
   userAgent: string;
+  onProgress?: (event: {
+    type: "status" | "trace";
+    message?: string;
+    trace?: AiToolTrace;
+  }) => void;
 }): Promise<AiChatResult> {
   const config = await getResolvedServerAiConfig();
 
@@ -396,6 +465,7 @@ export async function runActisAiChat(params: {
     customSystemNotes: config.customSystemNotes,
   });
 
+  const images = Array.isArray(params.images) ? params.images : [];
   const ctx: AiToolExecutionContext = {
     adminUser: params.adminUser,
     clientIp: params.clientIp,
@@ -403,6 +473,7 @@ export async function runActisAiChat(params: {
     executionPolicy: config.executionPolicy,
     traces: [],
     pendingApprovals: [],
+    onProgress: params.onProgress,
   };
 
   if (config.provider === "gemini") {
@@ -412,6 +483,7 @@ export async function runActisAiChat(params: {
       systemInstruction,
       history: params.history,
       userMessage: params.message,
+      images,
       previousInteractionId: params.previousInteractionId,
       ctx,
     });
@@ -435,6 +507,7 @@ export async function runActisAiChat(params: {
       systemInstruction,
       history: params.history,
       userMessage: params.message,
+      images,
       ctx,
     });
     return {
@@ -454,6 +527,7 @@ export async function runActisAiChat(params: {
     systemInstruction,
     history: params.history,
     userMessage: params.message,
+    images,
     ctx,
   });
 

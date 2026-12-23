@@ -3,7 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getRequestClientIp, requireAuth } from "@/lib/security";
 import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
 import { serializeDeviceSafe } from "@/lib/backupSerializer";
-import { getBackupGlobalSettings } from "@/lib/backupSchedulerService";
+import {
+  getBackupGlobalSettings,
+  runBackupForDevice,
+} from "@/lib/backupSchedulerService";
+import { encryptSecret } from "@/lib/backupCrypto";
+import { normalizeDeviceGroupName } from "@/lib/backupGroupUtils";
 import {
   executeDeviceCommandsViaSsh,
   testDeviceSshConnection,
@@ -106,6 +111,73 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, data: res }, { headers: NO_CACHE });
     }
 
+    if (action === "create_device") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const host = typeof body.host === "string" ? body.host.trim() : "";
+      const vendor = String(body.vendor || "mikrotik").toLowerCase().trim();
+      const protocol = body.protocol === "manual" ? "manual" : "ssh";
+      const port = Math.min(65535, Math.max(1, parseInt(String(body.port || 22), 10) || 22));
+
+      if (!name || !host) {
+        return NextResponse.json(
+          { success: false, error: "Nama perangkat dan IP / Hostname wajib diisi." },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+      if (isRestrictedNetworkTarget(host)) {
+        return NextResponse.json(
+          { success: false, error: `Target host '${host}' ditolak oleh keamanan SSRF.` },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+      if (protocol === "ssh" && (!body.username || !body.password)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Untuk perangkat SSH, Username dan Password wajib diisi.",
+          },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+
+      const created = await prisma.networkDevice.create({
+        data: {
+          name,
+          host,
+          port,
+          vendor,
+          platform: body.platform ? String(body.platform).trim() : null,
+          device_group: normalizeDeviceGroupName(body.device_group),
+          protocol,
+          username: body.username ? String(body.username).trim() : null,
+          password_enc: body.password ? encryptSecret(String(body.password)) : null,
+          custom_command: body.custom_command ? String(body.custom_command).trim() : null,
+          auto_backup_enabled: protocol === "ssh",
+          created_by: auth.user.nama,
+        },
+      });
+
+      const globalSettings = await getBackupGlobalSettings().catch(() => null);
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Menambahkan Perangkat Network: ${name} (${host}:${port})`,
+        detail: `Vendor=${vendor}, Protocol=${protocol}`,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: `Perangkat '${name}' berhasil ditambahkan ke Backup Config.`,
+          data: serializeDeviceSafe(created, globalSettings),
+        },
+        { headers: NO_CACHE }
+      );
+    }
+
     const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
     if (!deviceId) {
       return NextResponse.json(
@@ -120,6 +192,108 @@ export async function POST(request: NextRequest) {
         { success: false, error: "Perangkat tidak ditemukan di Backup Config." },
         { status: 404, headers: NO_CACHE }
       );
+    }
+
+    if (action === "update_device") {
+      const nextHost =
+        typeof body.host === "string" && body.host.trim()
+          ? body.host.trim()
+          : device.host;
+      if (isRestrictedNetworkTarget(nextHost)) {
+        return NextResponse.json(
+          { success: false, error: `Target host '${nextHost}' ditolak oleh keamanan SSRF.` },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+
+      const updateData: Record<string, unknown> = {
+        name:
+          typeof body.name === "string" && body.name.trim()
+            ? body.name.trim()
+            : device.name,
+        host: nextHost,
+        port:
+          body.port !== undefined && Number(body.port) > 0
+            ? Math.min(65535, Math.max(1, parseInt(String(body.port), 10) || device.port))
+            : device.port,
+        vendor:
+          typeof body.vendor === "string" && body.vendor.trim()
+            ? body.vendor.toLowerCase().trim()
+            : device.vendor,
+        device_group:
+          body.device_group !== undefined
+            ? normalizeDeviceGroupName(body.device_group)
+            : device.device_group,
+        username:
+          typeof body.username === "string" && body.username.trim()
+            ? body.username.trim()
+            : device.username,
+        custom_command:
+          body.custom_command !== undefined
+            ? String(body.custom_command || "").trim() || null
+            : device.custom_command,
+      };
+      if (typeof body.password === "string" && body.password.trim()) {
+        updateData.password_enc = encryptSecret(body.password.trim());
+      }
+
+      const updated = await prisma.networkDevice.update({
+        where: { id: device.id },
+        data: updateData,
+      });
+      const globalSettings = await getBackupGlobalSettings().catch(() => null);
+
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Memperbarui Perangkat Network: ${updated.name} (${updated.host}:${updated.port})`,
+        detail: `Vendor=${updated.vendor}`,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: `Perangkat '${updated.name}' berhasil diperbarui.`,
+          data: serializeDeviceSafe(updated, globalSettings),
+        },
+        { headers: NO_CACHE }
+      );
+    }
+
+    if (action === "pull_backup") {
+      if (isRestrictedNetworkTarget(device.host)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Target host '${device.host}' ditolak oleh keamanan SSRF.`,
+          },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+      const backupRes = await runBackupForDevice(device.id, {
+        backupType: "manual",
+        triggeredBy: `AI Console (${auth.user.nama})`,
+      });
+      if (!backupRes.success) {
+        return NextResponse.json(
+          { success: false, error: backupRes.error || "Gagal menarik backup." },
+          { status: 500, headers: NO_CACHE }
+        );
+      }
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Tarik Backup Config: ${device.name} (${device.host})`,
+        detail: `${backupRes.backup?.line_count || 0} baris`,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json({ success: true, data: backupRes }, { headers: NO_CACHE });
     }
 
     if (device.protocol !== "ssh") {
@@ -143,7 +317,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "test_ssh") {
-      const testRes = await testDeviceSshConnection(device);
+      const testRes = await testDeviceSshConnection(device, { connectTimeoutMs: 12000 });
       recordActivity({
         nama_lengkap: auth.user.nama,
         email: auth.user.email,
@@ -206,7 +380,8 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await executeDeviceCommandsViaSsh(device, classification.commands, {
-      timeoutMs: 60000,
+      connectTimeoutMs: 12000,
+      timeoutMs: 45000,
     });
 
     recordActivity({

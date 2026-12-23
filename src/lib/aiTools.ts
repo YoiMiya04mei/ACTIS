@@ -1,6 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { serializeDeviceSafe } from "@/lib/backupSerializer";
-import { getBackupGlobalSettings } from "@/lib/backupSchedulerService";
+import {
+  getBackupGlobalSettings,
+  runBackupForDevice,
+} from "@/lib/backupSchedulerService";
 import {
   executeDeviceCommandsViaSsh,
   testDeviceSshConnection,
@@ -34,8 +37,23 @@ export interface AiToolTrace {
   durationMs?: number;
 }
 
+export interface AiPendingDevicePayload {
+  id?: string;
+  name: string;
+  host: string;
+  port: number;
+  vendor: string;
+  platform?: string | null;
+  device_group?: string | null;
+  protocol?: "ssh" | "manual";
+  username?: string | null;
+  custom_command?: string | null;
+  pre_command?: string | null;
+}
+
 export interface AiPendingCommandAction {
   id: string;
+  actionType?: "cli_exec" | "device_create" | "device_update";
   deviceId: string;
   deviceName: string;
   host: string;
@@ -45,6 +63,7 @@ export interface AiPendingCommandAction {
   riskLevel: CommandRiskLevel;
   reasons: string[];
   purpose?: string;
+  devicePayload?: AiPendingDevicePayload;
 }
 
 export interface AiToolExecutionContext {
@@ -59,6 +78,11 @@ export interface AiToolExecutionContext {
   executionPolicy: AiExecutionPolicy;
   traces: AiToolTrace[];
   pendingApprovals: AiPendingCommandAction[];
+  onProgress?: (event: {
+    type: "status" | "trace";
+    message?: string;
+    trace?: AiToolTrace;
+  }) => void;
 }
 
 export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
@@ -179,6 +203,86 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
       },
     },
   },
+  {
+    name: "get_device_backup_history",
+    description:
+      "Melihat daftar riwayat snapshot backup terbaru dari perangkat jaringan terdaftar (hingga 10 backup terakhir beserta tanggal, status, baris, dan diff penambahan/pengurangan).",
+    parameters: {
+      type: "object",
+      properties: {
+        device_id: {
+          type: "string",
+          description: "ID UUID perangkat (opsional jika device_name diberikan).",
+        },
+        device_name: {
+          type: "string",
+          description: "Nama atau host perangkat.",
+        },
+      },
+    },
+  },
+  {
+    name: "pull_device_backup",
+    description:
+      "Menarik dan menulis snapshot backup konfigurasi baru secara live via SSH dari perangkat terdaftar lalu menyimpannya ke database Backup Config ACTIS.",
+    parameters: {
+      type: "object",
+      properties: {
+        device_id: {
+          type: "string",
+          description: "ID UUID perangkat target.",
+        },
+        device_name: {
+          type: "string",
+          description: "Nama atau host perangkat target.",
+        },
+      },
+    },
+  },
+  {
+    name: "create_network_device",
+    description:
+      "Menyiapkan penambahan perangkat jaringan baru ke database Backup Config ACTIS. Mengembalikan kartu persetujuan Administrator agar Admin dapat meninjau field dan mengisi password SSH dengan aman sebelum disimpan.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nama perangkat (misal: Router-POP-Sukabumi)." },
+        host: { type: "string", description: "IP Address atau hostname perangkat." },
+        port: { type: "number", description: "Port SSH (default 22)." },
+        vendor: {
+          type: "string",
+          description: "Vendor: mikrotik, huawei, cisco, juniper, atau custom.",
+        },
+        platform: { type: "string", description: "Opsional label platform/seri." },
+        device_group: { type: "string", description: "Opsional grup perangkat (Core, POP, OLT, dll.)." },
+        protocol: { type: "string", description: "ssh atau manual (default ssh)." },
+        username: { type: "string", description: "Username SSH perangkat (opsional)." },
+        custom_command: { type: "string", description: "Opsional perintah backup custom." },
+        reason: { type: "string", description: "Alasan penambahan perangkat." },
+      },
+      required: ["name", "host", "vendor"],
+    },
+  },
+  {
+    name: "update_network_device",
+    description:
+      "Menyiapkan pembaruan data perangkat jaringan yang sudah terdaftar di Backup Config ACTIS (nama, host, port, vendor, grup, username, atau perintah backup custom) melalui kartu konfirmasi Administrator.",
+    parameters: {
+      type: "object",
+      properties: {
+        device_id: { type: "string", description: "ID UUID perangkat yang akan diubah." },
+        device_name: { type: "string", description: "Nama perangkat saat ini (jika ID tidak diketahui)." },
+        name: { type: "string", description: "Nama baru (opsional)." },
+        host: { type: "string", description: "IP/Host baru (opsional)." },
+        port: { type: "number", description: "Port SSH baru (opsional)." },
+        vendor: { type: "string", description: "Vendor baru (opsional)." },
+        device_group: { type: "string", description: "Grup baru (opsional)." },
+        username: { type: "string", description: "Username SSH baru (opsional)." },
+        custom_command: { type: "string", description: "Perintah backup custom baru (opsional)." },
+        reason: { type: "string", description: "Penjelasan perubahan." },
+      },
+    },
+  },
 ];
 
 async function resolveRegisteredDevice(args: Record<string, unknown>) {
@@ -221,6 +325,31 @@ export async function executeActisAiTool(
   const startedAt = Date.now();
   const traceId = `${toolName}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+  const pushTrace = (trace: AiToolTrace) => {
+    ctx.traces.push(trace);
+    ctx.onProgress?.({ type: "trace", trace });
+  };
+
+  ctx.onProgress?.({
+    type: "status",
+    message:
+      toolName === "list_network_devices"
+        ? "Memeriksa daftar perangkat network..."
+        : toolName === "test_device_ssh"
+        ? `Menguji koneksi SSH${rawArgs.device_name ? ` ke ${rawArgs.device_name}` : ""}...`
+        : toolName === "execute_network_command"
+        ? `Menyiapkan/menjalankan perintah CLI${rawArgs.device_name ? ` di ${rawArgs.device_name}` : ""}...`
+        : toolName === "get_device_latest_backup" || toolName === "get_device_backup_history"
+        ? `Membaca backup config${rawArgs.device_name ? ` ${rawArgs.device_name}` : ""}...`
+        : toolName === "pull_device_backup"
+        ? `Menarik & menyimpan backup live${rawArgs.device_name ? ` dari ${rawArgs.device_name}` : ""}...`
+        : toolName === "ping_network_target"
+        ? `Melakukan ICMP Ping ke ${rawArgs.target || "target"}...`
+        : toolName === "create_network_device" || toolName === "update_network_device"
+        ? "Menyiapkan formulir konfirmasi perubahan perangkat..."
+        : "Mengambil ringkasan operasional ACTIS...",
+  });
+
   try {
     if (toolName === "list_network_devices") {
       const search = String(rawArgs.search || "").toLowerCase().trim();
@@ -247,7 +376,7 @@ export async function executeActisAiTool(
         })
         .map((d) => serializeDeviceSafe(d, globalSettings));
 
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -268,7 +397,7 @@ export async function executeActisAiTool(
     if (toolName === "get_device_latest_backup") {
       const device = await resolveRegisteredDevice(rawArgs);
       if (!device) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -291,7 +420,7 @@ export async function executeActisAiTool(
       });
 
       if (!latest) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -322,7 +451,7 @@ export async function executeActisAiTool(
         snippet = truncateText(snippet, 6500);
       }
 
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -349,7 +478,7 @@ export async function executeActisAiTool(
     if (toolName === "test_device_ssh") {
       const device = await resolveRegisteredDevice(rawArgs);
       if (!device) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -360,7 +489,7 @@ export async function executeActisAiTool(
         return { ok: false, data: { error: "Perangkat tidak ditemukan di Backup Config." } };
       }
       if (device.protocol !== "ssh") {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -374,7 +503,7 @@ export async function executeActisAiTool(
         };
       }
       if (isRestrictedNetworkTarget(device.host)) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -388,7 +517,7 @@ export async function executeActisAiTool(
         };
       }
 
-      const res = await testDeviceSshConnection(device);
+      const res = await testDeviceSshConnection(device, { connectTimeoutMs: 10000 });
       recordActivity({
         nama_lengkap: ctx.adminUser.nama,
         email: ctx.adminUser.email,
@@ -399,7 +528,7 @@ export async function executeActisAiTool(
         user_agent: ctx.userAgent,
       }).catch(() => {});
 
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -421,7 +550,7 @@ export async function executeActisAiTool(
     if (toolName === "execute_network_command") {
       const device = await resolveRegisteredDevice(rawArgs);
       if (!device) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -448,7 +577,7 @@ export async function executeActisAiTool(
       }
 
       if (isRestrictedNetworkTarget(device.host)) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -479,7 +608,7 @@ export async function executeActisAiTool(
         ctx.executionPolicy === "read_only_only" &&
         classification.riskLevel !== "read_only"
       ) {
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -521,7 +650,7 @@ export async function executeActisAiTool(
         };
         ctx.pendingApprovals.push(pending);
 
-        ctx.traces.push({
+        pushTrace({
           id: traceId,
           toolName,
           args: rawArgs,
@@ -548,7 +677,8 @@ export async function executeActisAiTool(
 
       // Safe to execute directly (read-only OR configuration when policy allows non-critical auto)
       const execResult = await executeDeviceCommandsViaSsh(device, classification.commands, {
-        timeoutMs: 45000,
+        connectTimeoutMs: 10000,
+        timeoutMs: 25000,
       });
 
       recordActivity({
@@ -562,7 +692,7 @@ export async function executeActisAiTool(
       }).catch(() => {});
 
       const trimmedOut = truncateText(execResult.output, 7000);
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -619,7 +749,7 @@ export async function executeActisAiTool(
         user_agent: ctx.userAgent,
       }).catch(() => {});
 
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -675,7 +805,7 @@ export async function executeActisAiTool(
         }),
       ]);
 
-      ctx.traces.push({
+      pushTrace({
         id: traceId,
         toolName,
         args: rawArgs,
@@ -702,7 +832,281 @@ export async function executeActisAiTool(
       };
     }
 
-    ctx.traces.push({
+    if (toolName === "get_device_backup_history") {
+      const device = await resolveRegisteredDevice(rawArgs);
+      if (!device) {
+        pushTrace({
+          id: traceId,
+          toolName,
+          args: rawArgs,
+          status: "error",
+          summary: "Perangkat tidak ditemukan",
+          durationMs: Date.now() - startedAt,
+        });
+        return { ok: false, data: { error: "Perangkat tidak ditemukan di Backup Config." } };
+      }
+
+      const history = await prisma.networkConfigBackup.findMany({
+        where: { device_id: device.id },
+        orderBy: { created_at: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          backup_type: true,
+          status: true,
+          line_count: true,
+          size_bytes: true,
+          changed_from_prev: true,
+          diff_added: true,
+          diff_removed: true,
+          command_used: true,
+          error_message: true,
+          triggered_by: true,
+          created_at: true,
+        },
+      });
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: rawArgs,
+        status: "success",
+        summary: `Riwayat backup ${device.name}: ${history.length} snapshot`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          device: { id: device.id, name: device.name, host: device.host, vendor: device.vendor },
+          totalReturned: history.length,
+          history,
+        },
+      };
+    }
+
+    if (toolName === "pull_device_backup") {
+      const device = await resolveRegisteredDevice(rawArgs);
+      if (!device) {
+        pushTrace({
+          id: traceId,
+          toolName,
+          args: rawArgs,
+          status: "error",
+          summary: "Perangkat tidak ditemukan",
+          durationMs: Date.now() - startedAt,
+        });
+        return { ok: false, data: { error: "Perangkat tidak ditemukan di Backup Config." } };
+      }
+
+      if (isRestrictedNetworkTarget(device.host)) {
+        return {
+          ok: false,
+          data: { error: `Host '${device.host}' diblokir oleh kebijakan keamanan jaringan.` },
+        };
+      }
+
+      const backupRes = await runBackupForDevice(device.id, {
+        backupType: "manual",
+        triggeredBy: `AI (${ctx.adminUser.nama})`,
+      });
+
+      recordActivity({
+        nama_lengkap: ctx.adminUser.nama,
+        email: ctx.adminUser.email,
+        ip_address: ctx.clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Tarik Backup Config: ${device.name} (${device.host})`,
+        detail: backupRes.success
+          ? `Backup sukses (${backupRes.backup?.line_count || 0} baris)`
+          : `Gagal: ${backupRes.error || "Unknown"}`,
+        user_agent: ctx.userAgent,
+      }).catch(() => {});
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: rawArgs,
+        status: backupRes.success ? "success" : "error",
+        summary: backupRes.success
+          ? `Backup tersimpan: ${device.name} (${backupRes.backup?.line_count || 0} baris)`
+          : `Backup gagal: ${backupRes.error || "Error"}`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: backupRes.success,
+        data: {
+          device: { id: device.id, name: device.name, host: device.host, vendor: device.vendor },
+          ...backupRes,
+          backup: backupRes.backup
+            ? {
+                id: backupRes.backup.id,
+                line_count: backupRes.backup.line_count,
+                size_bytes: backupRes.backup.size_bytes,
+                changed_from_prev: backupRes.backup.changed_from_prev,
+                diff_added: backupRes.backup.diff_added,
+                diff_removed: backupRes.backup.diff_removed,
+                created_at: backupRes.backup.created_at,
+              }
+            : undefined,
+        },
+      };
+    }
+
+    if (toolName === "create_network_device") {
+      const name = String(rawArgs.name || "").trim();
+      const host = String(rawArgs.host || "").trim();
+      const vendor = String(rawArgs.vendor || "mikrotik").toLowerCase().trim();
+      const port = Math.min(65535, Math.max(1, Number(rawArgs.port) || 22));
+      const protocol = rawArgs.protocol === "manual" ? "manual" : "ssh";
+
+      if (!name || !host) {
+        return { ok: false, data: { error: "Nama perangkat dan IP/Host wajib diisi." } };
+      }
+      if (isRestrictedNetworkTarget(host)) {
+        return {
+          ok: false,
+          data: { error: `Host '${host}' ditolak oleh keamanan SSRF.` },
+        };
+      }
+
+      const pending: AiPendingCommandAction = {
+        id: `pending-dev-create-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        actionType: "device_create",
+        deviceId: "new",
+        deviceName: name,
+        host,
+        port,
+        vendor,
+        commands: [`CREATE NetworkDevice: ${name} (${vendor.toUpperCase()} ${host}:${port})`],
+        riskLevel: "configuration",
+        reasons: ["Menambahkan perangkat baru ke menu Backup Config ACTIS."],
+        purpose: typeof rawArgs.reason === "string" ? rawArgs.reason : undefined,
+        devicePayload: {
+          name,
+          host,
+          port,
+          vendor,
+          platform: rawArgs.platform ? String(rawArgs.platform).trim() : null,
+          device_group: rawArgs.device_group ? String(rawArgs.device_group).trim() : null,
+          protocol,
+          username: rawArgs.username ? String(rawArgs.username).trim() : null,
+          custom_command: rawArgs.custom_command ? String(rawArgs.custom_command).trim() : null,
+        },
+      };
+      ctx.pendingApprovals.push(pending);
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: rawArgs,
+        status: "approval_required",
+        summary: `Menunggu konfirmasi simpan perangkat baru: ${name}`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          status: "approval_required",
+          approvalId: pending.id,
+          devicePayload: pending.devicePayload,
+          message:
+            "Kartu konfirmasi tambah perangkat sudah ditampilkan di UI agar Administrator dapat meninjau field dan mengisi password SSH secara aman.",
+        },
+      };
+    }
+
+    if (toolName === "update_network_device") {
+      const device = await resolveRegisteredDevice(rawArgs);
+      if (!device) {
+        return { ok: false, data: { error: "Perangkat yang akan diubah tidak ditemukan." } };
+      }
+
+      const nextHost =
+        typeof rawArgs.host === "string" && rawArgs.host.trim()
+          ? rawArgs.host.trim()
+          : device.host;
+      if (isRestrictedNetworkTarget(nextHost)) {
+        return {
+          ok: false,
+          data: { error: `Host '${nextHost}' ditolak oleh keamanan SSRF.` },
+        };
+      }
+
+      const payload: AiPendingDevicePayload = {
+        id: device.id,
+        name:
+          typeof rawArgs.name === "string" && rawArgs.name.trim()
+            ? rawArgs.name.trim()
+            : device.name,
+        host: nextHost,
+        port:
+          rawArgs.port !== undefined && Number(rawArgs.port) > 0
+            ? Math.min(65535, Math.max(1, Number(rawArgs.port)))
+            : device.port,
+        vendor:
+          typeof rawArgs.vendor === "string" && rawArgs.vendor.trim()
+            ? rawArgs.vendor.toLowerCase().trim()
+            : device.vendor,
+        platform:
+          typeof rawArgs.platform === "string"
+            ? rawArgs.platform.trim() || null
+            : device.platform,
+        device_group:
+          typeof rawArgs.device_group === "string"
+            ? rawArgs.device_group.trim() || null
+            : device.device_group,
+        protocol: device.protocol === "manual" ? "manual" : "ssh",
+        username:
+          typeof rawArgs.username === "string" && rawArgs.username.trim()
+            ? rawArgs.username.trim()
+            : device.username,
+        custom_command:
+          typeof rawArgs.custom_command === "string"
+            ? rawArgs.custom_command.trim() || null
+            : device.custom_command,
+      };
+
+      const pending: AiPendingCommandAction = {
+        id: `pending-dev-upd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        actionType: "device_update",
+        deviceId: device.id,
+        deviceName: payload.name,
+        host: payload.host,
+        port: payload.port,
+        vendor: payload.vendor,
+        commands: [`UPDATE NetworkDevice ${device.name}: ${payload.name} (${payload.host}:${payload.port})`],
+        riskLevel: "configuration",
+        reasons: ["Memperbarui data perangkat terdaftar di menu Backup Config ACTIS."],
+        purpose: typeof rawArgs.reason === "string" ? rawArgs.reason : undefined,
+        devicePayload: payload,
+      };
+      ctx.pendingApprovals.push(pending);
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: rawArgs,
+        status: "approval_required",
+        summary: `Menunggu konfirmasi update perangkat: ${device.name}`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          status: "approval_required",
+          approvalId: pending.id,
+          devicePayload: pending.devicePayload,
+          message:
+            "Kartu konfirmasi update perangkat sudah ditampilkan di UI agar Administrator dapat meninjau perubahan sebelum disimpan.",
+        },
+      };
+    }
+
+    pushTrace({
       id: traceId,
       toolName,
       args: rawArgs,
@@ -713,7 +1117,7 @@ export async function executeActisAiTool(
     return { ok: false, data: { error: `Tool '${toolName}' tidak dikenali.` } };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan eksekusi tool.";
-    ctx.traces.push({
+    pushTrace({
       id: traceId,
       toolName,
       args: rawArgs,

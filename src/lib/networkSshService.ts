@@ -89,7 +89,10 @@ function stripAnsiAndPager(input: string): string {
     .replace(/\x08+/g, "");
 }
 
-function buildConnectConfig(device: SshDeviceCredentials): ConnectConfig {
+function buildConnectConfig(
+  device: SshDeviceCredentials,
+  connectTimeoutMs = 20000
+): ConnectConfig {
   const password = decryptSecret(device.password_enc) || undefined;
   const privateKey = decryptSecret(device.ssh_private_key_enc) || undefined;
 
@@ -102,11 +105,11 @@ function buildConnectConfig(device: SshDeviceCredentials): ConnectConfig {
 
   return {
     host: device.host.trim(),
-    port: device.port || 22,
+    port: Number(device.port) || 22,
     username: device.username.trim(),
     password,
     privateKey,
-    readyTimeout: 20000,
+    readyTimeout: connectTimeoutMs,
     keepaliveInterval: 10000,
     tryKeyboard: true,
     algorithms: SUPPORTED_ALGORITHMS,
@@ -135,7 +138,11 @@ function resolveCommandConfig(device: SshDeviceCredentials) {
   return { profile, command, preCommand, execMode };
 }
 
-function connectSshClient(config: ConnectConfig, keyboardPassword?: string): Promise<Client> {
+function connectSshClient(
+  config: ConnectConfig,
+  keyboardPassword?: string,
+  connectTimeoutMs = 21000
+): Promise<Client> {
   return new Promise((resolve, reject) => {
     const conn = new Client();
     let settled = false;
@@ -144,9 +151,15 @@ function connectSshClient(config: ConnectConfig, keyboardPassword?: string): Pro
       if (!settled) {
         settled = true;
         conn.end();
-        reject(new Error(`Timeout koneksi SSH ke ${config.host}:${config.port} (20 detik).`));
+        reject(
+          new Error(
+            `Timeout koneksi SSH ke ${config.host}:${config.port} (${Math.round(
+              connectTimeoutMs / 1000
+            )} detik).`
+          )
+        );
       }
-    }, 21000);
+    }, connectTimeoutMs);
 
     conn
       .on("ready", () => {
@@ -593,13 +606,17 @@ export async function pullDeviceConfigViaSsh(device: SshDeviceCredentials): Prom
 }
 
 export async function testDeviceSshConnection(
-  device: SshDeviceCredentials
+  device: SshDeviceCredentials,
+  opts?: { connectTimeoutMs?: number }
 ): Promise<{ success: boolean; durationMs: number; message: string; preview?: string }> {
   const startedAt = Date.now();
-  const connectCfg = buildConnectConfig(device);
+  const connectTimeoutMs = opts?.connectTimeoutMs
+    ? Math.min(30000, Math.max(4000, opts.connectTimeoutMs))
+    : 20000;
+  const connectCfg = buildConnectConfig(device, connectTimeoutMs);
   const plainPassword = decryptSecret(device.password_enc) || undefined;
 
-  const conn = await connectSshClient(connectCfg, plainPassword);
+  const conn = await connectSshClient(connectCfg, plainPassword, connectTimeoutMs + 1000);
   try {
     const profile = getVendorProfile(device.vendor);
     let preview = "";
@@ -607,7 +624,7 @@ export async function testDeviceSshConnection(
     // Quick verification command where safe
     if (profile.id === "mikrotik") {
       try {
-        preview = await runExecCommand(conn, "/system identity print", 10000);
+        preview = await runExecCommand(conn, "/system identity print", Math.min(8000, connectTimeoutMs));
       } catch {
         preview = "SSH authenticated (RouterOS)";
       }
@@ -633,7 +650,7 @@ export async function testDeviceSshConnection(
 export async function executeDeviceCommandsViaSsh(
   device: SshDeviceCredentials,
   rawCommands: string | string[],
-  opts?: { timeoutMs?: number }
+  opts?: { timeoutMs?: number; connectTimeoutMs?: number }
 ): Promise<SshCommandExecResult> {
   if (isRestrictedNetworkTarget(device.host)) {
     throw new Error(
@@ -651,12 +668,15 @@ export async function executeDeviceCommandsViaSsh(
 
   const startedAt = Date.now();
   const timeoutMs = Math.min(120000, Math.max(5000, opts?.timeoutMs || 45000));
-  const connectCfg = buildConnectConfig(device);
+  const connectTimeoutMs = opts?.connectTimeoutMs
+    ? Math.min(30000, Math.max(4000, opts.connectTimeoutMs))
+    : 15000;
+  const connectCfg = buildConnectConfig(device, connectTimeoutMs);
   const plainPassword = decryptSecret(device.password_enc) || undefined;
   const enablePassword = decryptSecret(device.enable_password_enc) || undefined;
   const { profile, preCommand, execMode } = resolveCommandConfig(device);
 
-  const conn = await connectSshClient(connectCfg, plainPassword);
+  const conn = await connectSshClient(connectCfg, plainPassword, connectTimeoutMs + 1000);
   try {
     if (execMode === "exec" || profile.id === "mikrotik") {
       if (commands.length === 1) {
