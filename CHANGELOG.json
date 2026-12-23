@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.74",
+      "date": "2026-12-23T16:59:39+07:00",
+      "title": "Riwayat Chat Persisten & Lanjutkan Percakapan pada ACTIS AI Assistant",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan tabel database PostgreSQL AiChatSession dan AiChatMessage untuk menyimpan seluruh riwayat obrolan ACTIS AI Assistant per akun Administrator beserta tool trace, lampiran foto, status kartu konfirmasi, dan gemini_interaction_id."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan endpoint API /api/ai/sessions dan /api/ai/sessions/[id] (GET, PATCH rename/status approval, DELETE) serta panel sidebar Riwayat Chat yang bisa dicari, diganti judulnya, dihapus, dan diklik untuk langsung melanjutkan percakapan terdahulu (termasuk sinkronisasi URL ?session=id)."
+        },
+        {
+          "type": "improve",
+          "text": "Otomatis memuat ulang konteks percakapan dari database ketika melanjutkan chat terdahulu sehingga AI tetap memahami histori meski berbeda provider atau interaksi Gemini sebelumnya kedaluwarsa."
+        }
+      ]
+    },
+    {
       "version": "1.2.73",
       "date": "2026-12-23T16:26:31+07:00",
       "title": "Hapus Panel Konsol SSH & Tambah Mode Ubah Config Langsung via Chat ACTIS AI",

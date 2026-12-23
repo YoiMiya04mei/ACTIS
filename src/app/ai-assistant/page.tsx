@@ -21,10 +21,17 @@ import {
   ImagePlus,
   X,
   Save,
+  History,
+  MessageSquare,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { AiSettingsModal } from "@/components/ai/AiSettingsModal";
 import { AiMarkdownRenderer } from "@/components/ai/AiMarkdownRenderer";
+import { AiHistorySidebar } from "@/components/ai/AiHistorySidebar";
+import type {
+  SerializedAiChatMessage,
+  SerializedAiChatSessionSummary,
+} from "@/lib/aiHistoryStore";
 import type {
   AiExecutionPolicy,
   AiProviderType,
@@ -45,8 +52,9 @@ interface UploadedChatImage {
   id: string;
   name: string;
   mimeType: string;
-  dataUrl: string;
+  dataUrl?: string;
   sizeBytes: number;
+  omitted?: boolean;
 }
 
 interface NetworkDeviceOption {
@@ -134,6 +142,16 @@ export default function ActisAiAssistantPage() {
     text: string;
   } | null>(null);
 
+  // Chat History Sidebar State
+  const [sessions, setSessions] = useState<SerializedAiChatSessionSummary[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSessionTitle, setActiveSessionTitle] = useState<string | null>(null);
+  const [loadingSessionDetail, setLoadingSessionDetail] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(true);
+  const [isMobileHistoryOpen, setIsMobileHistoryOpen] = useState(false);
+
   // Chat State
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [inputMessage, setInputMessage] = useState("");
@@ -190,13 +208,227 @@ export default function ActisAiAssistantPage() {
     }
   }, [isAdmin]);
 
+  const syncSessionUrl = useCallback((sessionId: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (sessionId) {
+      url.searchParams.set("session", sessionId);
+    } else {
+      url.searchParams.delete("session");
+    }
+    window.history.replaceState({}, "", url.pathname + url.search);
+  }, []);
+
+  const fetchSessions = useCallback(
+    async (query = "") => {
+      if (!isAdmin) return;
+      setLoadingSessions(true);
+      try {
+        const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+        const res = await fetch(`/api/ai/sessions${qs}`, { cache: "no-store" });
+        if (res.ok) {
+          const json = await parseJsonSafe(res);
+          if (json?.success && Array.isArray(json.sessions)) {
+            setSessions(json.sessions);
+          }
+        }
+      } catch {
+        // ignore transient history errors
+      } finally {
+        setLoadingSessions(false);
+      }
+    },
+    [isAdmin]
+  );
+
+  const openSession = useCallback(
+    async (sessionId: string) => {
+      if (!isAdmin || !sessionId) return;
+      setLoadingSessionDetail(true);
+      setIsMobileHistoryOpen(false);
+      try {
+        const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
+          cache: "no-store",
+        });
+        const json = await parseJsonSafe(res);
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error || "Gagal membuka riwayat chat.");
+        }
+        const loadedSession = json.session as SerializedAiChatSessionSummary & {
+          geminiInteractionId: string | null;
+        };
+        const loadedMessages = (json.messages || []) as SerializedAiChatMessage[];
+
+        const mergedApprovalStates: Record<string, ApprovalExecutionState> = {};
+        const nextCmdDrafts: Record<string, string> = {};
+        const nextDeviceDrafts: Record<
+          string,
+          AiPendingDevicePayload & { password?: string }
+        > = {};
+
+        for (const m of loadedMessages) {
+          if (m.approvalStates) {
+            for (const [k, v] of Object.entries(m.approvalStates)) {
+              mergedApprovalStates[k] = v as unknown as ApprovalExecutionState;
+            }
+          }
+          if (m.pendingApprovals) {
+            for (const a of m.pendingApprovals) {
+              if (!mergedApprovalStates[a.id]) {
+                mergedApprovalStates[a.id] = { status: "pending" };
+              }
+              if (
+                (!a.actionType || a.actionType === "cli_exec") &&
+                nextCmdDrafts[a.id] === undefined
+              ) {
+                nextCmdDrafts[a.id] = a.commands.join("\n");
+              }
+              if (
+                (a.actionType === "device_create" || a.actionType === "device_update") &&
+                a.devicePayload &&
+                !nextDeviceDrafts[a.id]
+              ) {
+                nextDeviceDrafts[a.id] = { ...a.devicePayload, password: "" };
+              }
+            }
+          }
+        }
+
+        setActiveSessionId(loadedSession.id);
+        setActiveSessionTitle(loadedSession.title);
+        setGeminiInteractionId(loadedSession.geminiInteractionId || null);
+        setMessages(
+          loadedMessages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            images: m.images,
+            createdAt: m.createdAt,
+            provider: m.provider as AiProviderType | undefined,
+            model: m.model,
+            traces: m.traces,
+            pendingApprovals: m.pendingApprovals,
+            tokensUsed: m.tokensUsed ?? null,
+            isError: m.isError,
+          }))
+        );
+        setApprovalStates(mergedApprovalStates);
+        setApprovalCmdDrafts(nextCmdDrafts);
+        setApprovalDeviceDrafts(nextDeviceDrafts);
+        setExpandedTraces({});
+        syncSessionUrl(loadedSession.id);
+      } catch (err) {
+        setPolicyNotice({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Gagal memuat riwayat chat.",
+        });
+      } finally {
+        setLoadingSessionDetail(false);
+      }
+    },
+    [isAdmin, syncSessionUrl]
+  );
+
+  const handleRenameSession = useCallback(
+    async (sessionId: string, nextTitle: string) => {
+      const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: nextTitle }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        setPolicyNotice({
+          type: "error",
+          text: json?.error || "Gagal mengganti judul chat.",
+        });
+        return;
+      }
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, title: json.session.title } : s))
+      );
+      if (activeSessionId === sessionId) {
+        setActiveSessionTitle(json.session.title);
+      }
+    },
+    [activeSessionId]
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        setPolicyNotice({
+          type: "error",
+          text: json?.error || "Gagal menghapus riwayat chat.",
+        });
+        return;
+      }
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        setActiveSessionTitle(null);
+        setMessages([]);
+        setGeminiInteractionId(null);
+        setApprovalStates({});
+        setApprovalCmdDrafts({});
+        setApprovalDeviceDrafts({});
+        setExpandedTraces({});
+        syncSessionUrl(null);
+      }
+    },
+    [activeSessionId, syncSessionUrl]
+  );
+
+  const persistApprovalState = useCallback(
+    (
+      messageId: string,
+      actionId: string,
+      approvalState: ApprovalExecutionState,
+      targetSessionId?: string | null
+    ) => {
+      const sid = targetSessionId ?? activeSessionId;
+      if (!sid || !messageId || messageId.startsWith("ai-")) return;
+      fetch(`/api/ai/sessions/${encodeURIComponent(sid)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messageId,
+          actionId,
+          approvalState,
+        }),
+      }).catch(() => {});
+    },
+    [activeSessionId]
+  );
+
   useEffect(() => {
     if (isAdmin) {
       loadInitialData();
+      const params =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search)
+          : null;
+      const initialSession = params?.get("session");
+      if (initialSession) {
+        openSession(initialSession);
+      }
     } else if (!authLoading) {
       setLoadingInit(false);
     }
-  }, [isAdmin, authLoading, loadInitialData]);
+  }, [isAdmin, authLoading, loadInitialData, openSession]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const timer = setTimeout(() => {
+      fetchSessions(historySearch);
+    }, historySearch ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [isAdmin, historySearch, fetchSessions]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -320,8 +552,9 @@ export default function ActisAiAssistantPage() {
       rawText ||
       "Tolong analisis foto/screenshot ini secara detail dan bantu tindakan yang diperlukan.";
 
+    const tempUserId = `user-${Date.now()}`;
     const userMsg: ChatMessageItem = {
-      id: `user-${Date.now()}`,
+      id: tempUserId,
       role: "user",
       content: text,
       images: attached.length > 0 ? attached : undefined,
@@ -345,6 +578,8 @@ export default function ActisAiAssistantPage() {
     setSendingChat(true);
     setStreamingStatus("Menghubungi ACTIS AI...");
     setStreamingTraces([]);
+
+    let resolvedSessionId: string | null = activeSessionId;
 
     const registerApprovals = (nextApprovals: AiPendingCommandAction[]) => {
       if (nextApprovals.length === 0) return;
@@ -387,6 +622,7 @@ export default function ActisAiAssistantPage() {
           Accept: "text/event-stream, application/json",
         },
         body: JSON.stringify({
+          sessionId: activeSessionId,
           message: text,
           history: historySnapshot,
           previousInteractionId: geminiInteractionId,
@@ -437,13 +673,35 @@ export default function ActisAiAssistantPage() {
               continue;
             }
 
-            if (eventName === "status" && payload?.message) {
+            if (eventName === "session" && payload?.sessionId) {
+              resolvedSessionId = String(payload.sessionId);
+              setActiveSessionId(resolvedSessionId);
+              if (payload.sessionTitle) {
+                setActiveSessionTitle(String(payload.sessionTitle));
+              }
+              syncSessionUrl(resolvedSessionId);
+              if (payload.userMessageId) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === tempUserId ? { ...m, id: String(payload.userMessageId) } : m
+                  )
+                );
+              }
+            } else if (eventName === "status" && payload?.message) {
               setStreamingStatus(String(payload.message));
             } else if (eventName === "trace" && payload?.trace) {
               setStreamingTraces((prev) => [...prev, payload.trace as AiToolTrace]);
             } else if (eventName === "done" && payload?.data) {
               data = payload.data;
             } else if (eventName === "error") {
+              if (payload?.sessionId) {
+                resolvedSessionId = String(payload.sessionId);
+                setActiveSessionId(resolvedSessionId);
+                if (payload.sessionTitle) {
+                  setActiveSessionTitle(String(payload.sessionTitle));
+                }
+                syncSessionUrl(resolvedSessionId);
+              }
               throw new Error(payload?.error || "Gagal memproses permintaan AI.");
             }
           }
@@ -462,6 +720,15 @@ export default function ActisAiAssistantPage() {
         data = json.data;
       }
 
+      if (data.sessionId) {
+        resolvedSessionId = String(data.sessionId);
+        setActiveSessionId(resolvedSessionId);
+        if (data.sessionTitle) {
+          setActiveSessionTitle(String(data.sessionTitle));
+        }
+        syncSessionUrl(resolvedSessionId);
+      }
+
       if (data.interactionId) {
         setGeminiInteractionId(data.interactionId);
       }
@@ -474,7 +741,7 @@ export default function ActisAiAssistantPage() {
       registerApprovals(nextApprovals);
 
       const assistantMsg: ChatMessageItem = {
-        id: `ai-${Date.now()}`,
+        id: data.assistantMessageId || `ai-${Date.now()}`,
         role: "assistant",
         content: data.reply || "Tidak ada respons.",
         createdAt: new Date().toISOString(),
@@ -485,6 +752,7 @@ export default function ActisAiAssistantPage() {
         tokensUsed: data.tokensUsed ?? null,
       };
       setMessages((prev) => [...prev, assistantMsg]);
+      fetchSessions(historySearch);
     } catch (err: unknown) {
       const errText =
         err instanceof Error
@@ -500,6 +768,9 @@ export default function ActisAiAssistantPage() {
           isError: true,
         },
       ]);
+      if (resolvedSessionId) {
+        fetchSessions(historySearch);
+      }
     } finally {
       setSendingChat(false);
       setStreamingStatus("");
@@ -507,7 +778,10 @@ export default function ActisAiAssistantPage() {
     }
   };
 
-  const handleExecuteApprovedAction = async (action: AiPendingCommandAction) => {
+  const handleExecuteApprovedAction = async (
+    messageId: string,
+    action: AiPendingCommandAction
+  ) => {
     setApprovalStates((prev) => ({
       ...prev,
       [action.id]: { status: "executing" },
@@ -534,13 +808,15 @@ export default function ActisAiAssistantPage() {
         }
 
         await refreshDevicesOnly();
+        const doneState: ApprovalExecutionState = {
+          status: "executed",
+          output: json.message || "Data perangkat berhasil disimpan ke Backup Config.",
+        };
         setApprovalStates((prev) => ({
           ...prev,
-          [action.id]: {
-            status: "executed",
-            output: json.message || "Data perangkat berhasil disimpan ke Backup Config.",
-          },
+          [action.id]: doneState,
         }));
+        persistApprovalState(messageId, action.id, doneState);
         return;
       }
 
@@ -571,32 +847,40 @@ export default function ActisAiAssistantPage() {
         throw new Error(json?.error || "Eksekusi perintah SSH gagal.");
       }
 
+      const doneState: ApprovalExecutionState = {
+        status: "executed",
+        output: json.data?.output || "(ok)",
+        durationMs: json.data?.durationMs,
+      };
       setApprovalStates((prev) => ({
         ...prev,
-        [action.id]: {
-          status: "executed",
-          output: json.data?.output || "(ok)",
-          durationMs: json.data?.durationMs,
-        },
+        [action.id]: doneState,
       }));
+      persistApprovalState(messageId, action.id, doneState);
     } catch (err: unknown) {
+      const errState: ApprovalExecutionState = {
+        status: "error",
+        error: err instanceof Error ? err.message : "Eksekusi gagal.",
+      };
       setApprovalStates((prev) => ({
         ...prev,
-        [action.id]: {
-          status: "error",
-          error: err instanceof Error ? err.message : "Eksekusi gagal.",
-        },
+        [action.id]: errState,
       }));
+      persistApprovalState(messageId, action.id, errState);
     }
   };
 
   const handleResetChat = () => {
+    setActiveSessionId(null);
+    setActiveSessionTitle(null);
     setMessages([]);
     setGeminiInteractionId(null);
     setApprovalStates({});
     setApprovalCmdDrafts({});
     setApprovalDeviceDrafts({});
     setExpandedTraces({});
+    setIsMobileHistoryOpen(false);
+    syncSessionUrl(null);
   };
 
   // Hard UI guard: Non-administrator cannot access or use AI page
@@ -709,11 +993,26 @@ export default function ActisAiAssistantPage() {
 
           <button
             type="button"
+            onClick={() => {
+              if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                setIsMobileHistoryOpen(true);
+              } else {
+                setIsHistoryOpen((prev) => !prev);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer transition"
+          >
+            <History className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Riwayat ({sessions.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleResetChat}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer transition"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Sesi Baru</span>
+            <span>Chat Baru</span>
           </button>
 
           <button
@@ -775,32 +1074,107 @@ export default function ActisAiAssistantPage() {
           </div>
         )}
 
-      {/* Full-Width AI Chat Workspace */}
-      <div
-        onDragOver={(e) => {
-          if (e.dataTransfer?.types?.includes("Files")) {
+      {/* Main Workspace: Collapsible History Sidebar + Full-Width Chat */}
+      <div className="flex gap-4 items-stretch" style={{ minHeight: "620px", maxHeight: "80vh" }}>
+        {/* Desktop Collapsible History Sidebar */}
+        {isHistoryOpen && (
+          <aside className="hidden lg:block w-72 shrink-0 h-auto">
+            <AiHistorySidebar
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              loading={loadingSessions}
+              searchQuery={historySearch}
+              onSearchChange={setHistorySearch}
+              onNewChat={handleResetChat}
+              onSelectSession={openSession}
+              onRenameSession={handleRenameSession}
+              onDeleteSession={handleDeleteSession}
+              onCloseSidebar={() => setIsHistoryOpen(false)}
+            />
+          </aside>
+        )}
+
+        {/* Mobile History Drawer */}
+        {isMobileHistoryOpen && (
+          <div
+            className="fixed inset-0 z-40 lg:hidden bg-slate-950/60 backdrop-blur-xs flex"
+            onClick={() => setIsMobileHistoryOpen(false)}
+          >
+            <div
+              className="w-80 max-w-[88vw] h-full p-2"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <AiHistorySidebar
+                sessions={sessions}
+                activeSessionId={activeSessionId}
+                loading={loadingSessions}
+                searchQuery={historySearch}
+                onSearchChange={setHistorySearch}
+                onNewChat={handleResetChat}
+                onSelectSession={openSession}
+                onRenameSession={handleRenameSession}
+                onDeleteSession={handleDeleteSession}
+                onCloseSidebar={() => setIsMobileHistoryOpen(false)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Chat Workspace */}
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              setIsDraggingImages(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+            setIsDraggingImages(false);
+          }}
+          onDrop={(e) => {
             e.preventDefault();
-            setIsDraggingImages(true);
-          }
-        }}
-        onDragLeave={(e) => {
-          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-          setIsDraggingImages(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDraggingImages(false);
-          if (e.dataTransfer?.files?.length) {
-            addImageFiles(e.dataTransfer.files);
-          }
-        }}
-        className={`relative w-full bg-white dark:bg-slate-900 border ${
-          isDraggingImages
-            ? "border-indigo-500 ring-2 ring-indigo-500/30"
-            : "border-slate-200/90 dark:border-slate-800"
-        } rounded-2xl shadow-sm flex flex-col overflow-hidden`}
-        style={{ minHeight: "620px", maxHeight: "80vh" }}
-      >
+            setIsDraggingImages(false);
+            if (e.dataTransfer?.files?.length) {
+              addImageFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`relative flex-1 min-w-0 bg-white dark:bg-slate-900 border ${
+            isDraggingImages
+              ? "border-indigo-500 ring-2 ring-indigo-500/30"
+              : "border-slate-200/90 dark:border-slate-800"
+          } rounded-2xl shadow-sm flex flex-col overflow-hidden`}
+          style={{ minHeight: "620px", maxHeight: "80vh" }}
+        >
+          {activeSessionId && activeSessionTitle && (
+            <div className="px-4 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 flex items-center justify-between gap-2 text-[11px] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <MessageSquare className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                  Melanjutkan:
+                </span>
+                <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                  {activeSessionTitle}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetChat}
+                className="text-[10px] font-bold text-indigo-600 hover:underline shrink-0 cursor-pointer"
+              >
+                + Chat Baru
+              </button>
+            </div>
+          )}
+
+          {loadingSessionDetail && (
+            <div className="absolute inset-0 z-30 bg-white/75 dark:bg-slate-950/75 backdrop-blur-[1px] flex items-center justify-center">
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm text-xs font-bold text-slate-700 dark:text-slate-200">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                <span>Memuat riwayat percakapan...</span>
+              </div>
+            </div>
+          )}
           {isDraggingImages && (
             <div className="absolute inset-0 z-20 bg-indigo-600/10 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
               <div className="px-5 py-3 rounded-2xl bg-indigo-600 text-white text-xs sm:text-sm font-bold shadow-lg flex items-center gap-2">
@@ -859,21 +1233,31 @@ export default function ActisAiAssistantPage() {
                       <div className="space-y-2">
                         {msg.images && msg.images.length > 0 && (
                           <div className="flex flex-wrap gap-2">
-                            {msg.images.map((img) => (
-                              <button
-                                key={img.id}
-                                type="button"
-                                onClick={() => setLightboxImage(img)}
-                                className="rounded-xl overflow-hidden border border-white/25 hover:opacity-90 transition cursor-pointer bg-black/20"
-                                title={`Perbesar ${img.name}`}
-                              >
-                                <img
-                                  src={img.dataUrl}
-                                  alt={img.name}
-                                  className="w-28 h-24 sm:w-36 sm:h-28 object-cover"
-                                />
-                              </button>
-                            ))}
+                            {msg.images.map((img) =>
+                              img.dataUrl ? (
+                                <button
+                                  key={img.id}
+                                  type="button"
+                                  onClick={() => setLightboxImage(img)}
+                                  className="rounded-xl overflow-hidden border border-white/25 hover:opacity-90 transition cursor-pointer bg-black/20"
+                                  title={`Perbesar ${img.name}`}
+                                >
+                                  <img
+                                    src={img.dataUrl}
+                                    alt={img.name}
+                                    className="w-28 h-24 sm:w-36 sm:h-28 object-cover"
+                                  />
+                                </button>
+                              ) : (
+                                <div
+                                  key={img.id}
+                                  className="px-2.5 py-2 rounded-xl border border-white/25 bg-white/10 text-[10px] font-semibold flex items-center gap-1.5"
+                                >
+                                  <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="max-w-[140px] truncate">{img.name}</span>
+                                </div>
+                              )
+                            )}
                           </div>
                         )}
                         <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
@@ -1142,7 +1526,7 @@ export default function ActisAiAssistantPage() {
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          handleExecuteApprovedAction(act)
+                                          handleExecuteApprovedAction(msg.id, act)
                                         }
                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs cursor-pointer transition"
                                       >
@@ -1160,12 +1544,20 @@ export default function ActisAiAssistantPage() {
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() =>
+                                        onClick={() => {
+                                          const rejectedState: ApprovalExecutionState = {
+                                            status: "rejected",
+                                          };
                                           setApprovalStates((prev) => ({
                                             ...prev,
-                                            [act.id]: { status: "rejected" },
-                                          }))
-                                        }
+                                            [act.id]: rejectedState,
+                                          }));
+                                          persistApprovalState(
+                                            msg.id,
+                                            act.id,
+                                            rejectedState
+                                          );
+                                        }}
                                         className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-100 cursor-pointer"
                                       >
                                         Tolak
@@ -1407,10 +1799,11 @@ export default function ActisAiAssistantPage() {
               <span>Hanya Administrator dapat mengeksekusi &amp; menulis perangkat</span>
             </div>
           </form>
+        </div>
       </div>
 
       {/* Image Lightbox Modal */}
-      {lightboxImage && (
+      {lightboxImage && lightboxImage.dataUrl && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setLightboxImage(null)}

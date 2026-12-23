@@ -7,6 +7,12 @@ import {
   validateAiImageAttachment,
   type ValidatedAiImage,
 } from "@/lib/aiImageUtils";
+import {
+  appendAiChatMessage,
+  ensureAiChatSession,
+  getAiSessionHistoryForModel,
+  sanitizeImagesForStorage,
+} from "@/lib/aiHistoryStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -103,9 +109,60 @@ export async function POST(request: NextRequest) {
       ? body.previousInteractionId.trim()
       : null;
 
+  const requestedSessionId =
+    typeof body.sessionId === "string" && body.sessionId.trim()
+      ? body.sessionId.trim()
+      : null;
+
   const clientIp = getRequestClientIp(request);
   const userAgent = parseUserAgent(request.headers.get("user-agent"));
   const wantsStream = body.stream === true;
+
+  // Ensure persistent chat session and fetch authoritative history before saving new user message
+  let sessionId = "";
+  let sessionTitle = "";
+  let userMessageId = "";
+  let effectiveHistory: AiChatHistoryMessage[] = history;
+  let effectiveInteractionId: string | null = previousInteractionId;
+
+  try {
+    const session = await ensureAiChatSession({
+      sessionId: requestedSessionId,
+      userId: auth.user.id,
+      userName: auth.user.nama,
+      firstMessage: message,
+      imageCount: validatedImages.length,
+    });
+    sessionId = session.id;
+    sessionTitle = session.title;
+
+    if (!session.created) {
+      const dbCtx = await getAiSessionHistoryForModel(session.id, auth.user.id, 16);
+      if (dbCtx.history.length > 0) {
+        effectiveHistory = dbCtx.history;
+      }
+      if (!effectiveInteractionId && dbCtx.geminiInteractionId) {
+        effectiveInteractionId = dbCtx.geminiInteractionId;
+      }
+    }
+
+    const savedUserMsg = await appendAiChatMessage({
+      sessionId: session.id,
+      role: "user",
+      content: message,
+      images: sanitizeImagesForStorage(validatedImages),
+    });
+    userMessageId = savedUserMsg.id;
+  } catch (dbErr) {
+    console.error("Failed to persist AI chat session/user message:", dbErr);
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Gagal menyimpan sesi riwayat chat AI ke database.",
+      },
+      { status: 500, headers: NO_CACHE }
+    );
+  }
 
   if (wantsStream) {
     const encoder = new TextEncoder();
@@ -127,15 +184,22 @@ export async function POST(request: NextRequest) {
         }, 7000);
 
         safeEnqueue(
+          formatSseEvent("session", {
+            sessionId,
+            sessionTitle,
+            userMessageId,
+          })
+        );
+        safeEnqueue(
           formatSseEvent("status", { message: "Memproses permintaan AI..." })
         );
 
         try {
           const result = await runActisAiChat({
             message,
-            history,
+            history: effectiveHistory,
             images: validatedImages,
-            previousInteractionId,
+            previousInteractionId: effectiveInteractionId,
             adminUser: auth.user,
             clientIp,
             userAgent,
@@ -148,14 +212,58 @@ export async function POST(request: NextRequest) {
             },
           });
 
-          safeEnqueue(formatSseEvent("done", { success: true, data: result }));
+          const savedAiMsg = await appendAiChatMessage({
+            sessionId,
+            role: "assistant",
+            content: result.reply,
+            provider: result.provider,
+            model: result.model,
+            traces: result.traces,
+            pendingApprovals: result.pendingApprovals,
+            tokensUsed: result.tokensUsed ?? null,
+            geminiInteractionId:
+              result.interactionId !== undefined ? result.interactionId : null,
+          }).catch((e) => {
+            console.error("Failed to save assistant message:", e);
+            return { id: "", createdAt: new Date().toISOString() };
+          });
+
+          safeEnqueue(
+            formatSseEvent("done", {
+              success: true,
+              data: {
+                ...result,
+                sessionId,
+                sessionTitle,
+                userMessageId,
+                assistantMessageId: savedAiMsg.id,
+              },
+            })
+          );
         } catch (err: unknown) {
           console.error("POST /api/ai/chat (stream) error:", err);
           const errMsg =
             err instanceof Error
               ? err.message
               : "Terjadi kesalahan saat memproses AI Assistant.";
-          safeEnqueue(formatSseEvent("error", { success: false, error: errMsg }));
+
+          const savedErr = await appendAiChatMessage({
+            sessionId,
+            role: "assistant",
+            content: `**Gagal memproses permintaan:** ${errMsg}`,
+            isError: true,
+          }).catch(() => ({ id: "", createdAt: new Date().toISOString() }));
+
+          safeEnqueue(
+            formatSseEvent("error", {
+              success: false,
+              error: errMsg,
+              sessionId,
+              sessionTitle,
+              userMessageId,
+              assistantMessageId: savedErr.id,
+            })
+          );
         } finally {
           clearInterval(heartbeat);
           if (!closed) {
@@ -184,18 +292,40 @@ export async function POST(request: NextRequest) {
   try {
     const result = await runActisAiChat({
       message,
-      history,
+      history: effectiveHistory,
       images: validatedImages,
-      previousInteractionId,
+      previousInteractionId: effectiveInteractionId,
       adminUser: auth.user,
       clientIp,
       userAgent,
     });
 
+    const savedAiMsg = await appendAiChatMessage({
+      sessionId,
+      role: "assistant",
+      content: result.reply,
+      provider: result.provider,
+      model: result.model,
+      traces: result.traces,
+      pendingApprovals: result.pendingApprovals,
+      tokensUsed: result.tokensUsed ?? null,
+      geminiInteractionId:
+        result.interactionId !== undefined ? result.interactionId : null,
+    }).catch((e) => {
+      console.error("Failed to save assistant message:", e);
+      return { id: "", createdAt: new Date().toISOString() };
+    });
+
     return NextResponse.json(
       {
         success: true,
-        data: result,
+        data: {
+          ...result,
+          sessionId,
+          sessionTitle,
+          userMessageId,
+          assistantMessageId: savedAiMsg.id,
+        },
       },
       { headers: NO_CACHE }
     );
@@ -203,8 +333,16 @@ export async function POST(request: NextRequest) {
     console.error("POST /api/ai/chat error:", err);
     const errMsg =
       err instanceof Error ? err.message : "Terjadi kesalahan saat memproses AI Assistant.";
+
+    await appendAiChatMessage({
+      sessionId,
+      role: "assistant",
+      content: `**Gagal memproses permintaan:** ${errMsg}`,
+      isError: true,
+    }).catch(() => {});
+
     return NextResponse.json(
-      { success: false, error: errMsg },
+      { success: false, error: errMsg, sessionId, sessionTitle },
       { status: 500, headers: NO_CACHE }
     );
   }
