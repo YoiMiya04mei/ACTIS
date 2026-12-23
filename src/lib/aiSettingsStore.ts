@@ -347,3 +347,24 @@ export async function saveAiSettings(
 
   return getSafeAiSettings();
 }
+
+export async function updateAiExecutionPolicy(
+  executionPolicy: AiExecutionPolicy,
+  actorName: string
+): Promise<SafeAiSettings> {
+  const prev = await getRawAiSettings();
+  const nextRaw: StoredAiSettingsRaw = {
+    ...prev,
+    executionPolicy,
+    updatedAt: new Date().toISOString(),
+    updatedBy: actorName || "Administrator",
+  };
+
+  await prisma.systemSetting.upsert({
+    where: { key: AI_ASSISTANT_SETTING_KEY },
+    update: { value: JSON.stringify(nextRaw) },
+    create: { key: AI_ASSISTANT_SETTING_KEY, value: JSON.stringify(nextRaw) },
+  });
+
+  return getSafeAiSettings();
+}

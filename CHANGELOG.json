@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.73",
+      "date": "2026-12-23T16:26:31+07:00",
+      "title": "Hapus Panel Konsol SSH & Tambah Mode Ubah Config Langsung via Chat ACTIS AI",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Hapus panel Konsol Eksekusi Network (SSH) di sebelah kanan pada halaman ACTIS AI Assistant agar ruang obrolan tampil penuh (full-width) dan lebih fokus."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan pemilih Mode Eksekusi langsung di header halaman AI Assistant (Ubah Config Langsung / Konfirmasi Config / Read-Only) dengan endpoint ringan action update_policy pada /api/ai/settings sehingga Administrator dapat langsung mengubah konfigurasi perangkat lewat chat AI sementara perintah kritis (reboot/reset/erase) tetap memerlukan konfirmasi."
+        },
+        {
+          "type": "fix",
+          "text": "Perjelas panduan prompt RouterOS agar perintah SSH exec MikroTik selalu menggunakan sintaks full-path satu baris sehingga perubahan konfigurasi melalui chat AI berjalan akurat."
+        }
+      ]
+    },
+    {
       "version": "1.2.72",
       "date": "2026-12-23T16:04:40+07:00",
       "title": "Upload Foto, Streaming SSE & Tool Baca/Tulis/Backup Perangkat pada ACTIS AI",

@@ -5,6 +5,7 @@ import {
   AI_PROVIDER_PRESETS,
   getSafeAiSettings,
   saveAiSettings,
+  updateAiExecutionPolicy,
   type AiExecutionPolicy,
   type AiProviderType,
 } from "@/lib/aiSettingsStore";
@@ -102,6 +103,31 @@ export async function POST(request: NextRequest) {
           success: true,
           message: `Koneksi AI (${result.provider} • ${result.model}) berhasil dalam ${result.durationMs} ms.`,
           data: result,
+        },
+        { headers: NO_CACHE }
+      );
+    }
+
+    if (body.action === "update_policy") {
+      const executionPolicy = parsePolicy(body.executionPolicy);
+      const saved = await updateAiExecutionPolicy(executionPolicy, auth.user.nama);
+      const clientIp = getRequestClientIp(request);
+      const userAgent = parseUserAgent(request.headers.get("user-agent"));
+      recordActivity({
+        nama_lengkap: auth.user.nama,
+        email: auth.user.email,
+        ip_address: clientIp,
+        tipe: "SETTING_UPDATE",
+        aktifitas: `Mengubah mode eksekusi ACTIS AI ke '${saved.executionPolicy}'`,
+        detail: `Provider=${saved.provider}, Model=${saved.model}`,
+        user_agent: userAgent,
+      }).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: "Mode eksekusi AI diperbarui.",
+          settings: saved,
         },
         { headers: NO_CACHE }
       );

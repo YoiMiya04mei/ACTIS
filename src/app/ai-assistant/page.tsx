@@ -6,8 +6,6 @@ import {
   Sparkles,
   Settings,
   Send,
-  Terminal,
-  Server,
   ShieldCheck,
   ShieldAlert,
   Play,
@@ -16,23 +14,22 @@ import {
   AlertTriangle,
   RotateCcw,
   Lock,
-  Activity,
-  Copy,
-  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
-  MessageSquare,
   Wrench,
   ImagePlus,
   X,
-  Archive,
   Save,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { AiSettingsModal } from "@/components/ai/AiSettingsModal";
 import { AiMarkdownRenderer } from "@/components/ai/AiMarkdownRenderer";
-import type { AiProviderType, SafeAiSettings } from "@/lib/aiSettingsStore";
+import type {
+  AiExecutionPolicy,
+  AiProviderType,
+  SafeAiSettings,
+} from "@/lib/aiSettingsStore";
 import type {
   AiPendingCommandAction,
   AiPendingDevicePayload,
@@ -115,41 +112,11 @@ async function parseJsonSafe(res: Response): Promise<any> {
 
 const STARTER_PROMPTS = [
   "Cek daftar perangkat network saya & tes koneksi SSH yang siap dipakai",
+  "Tampilkan konfigurasi interface & IP aktif pada router MikroTik saya",
+  "Tarik backup config terbaru dari perangkat network saya lalu cek apakah ada perubahan",
   "Cek status operasional live ACTIS (POP Site, ICMP Monitor, Antrean Aktif)",
   "Jelaskan semua fitur utama yang ada di web-app ACTIS",
-  "Periksa penggunaan CPU, memory & interface aktif pada router MikroTik saya",
-  "Apa perbedaan strategi routing eBGP vs iBGP beserta contoh konfigurasi?",
 ];
-
-const VENDOR_QUICK_CMDS: Record<
-  string,
-  Array<{ label: string; commands: string }>
-> = {
-  mikrotik: [
-    { label: "Resource & Identity", commands: "/system identity print\n/system resource print" },
-    { label: "Interfaces & IP", commands: "/interface print brief\n/ip address print" },
-    { label: "Routes & BGP", commands: "/ip route print\n/routing bgp connection print" },
-  ],
-  huawei: [
-    { label: "Version & Device", commands: "display version\ndisplay device" },
-    { label: "Interface Brief", commands: "display interface brief" },
-    { label: "BGP Peer & Routes", commands: "display bgp peer\ndisplay ip routing-table statistics" },
-  ],
-  cisco: [
-    { label: "Version & Uptime", commands: "show version | include IOS|uptime" },
-    { label: "IP Interface Brief", commands: "show ip interface brief" },
-    { label: "BGP & Routes", commands: "show ip bgp summary\nshow ip route summary" },
-  ],
-  juniper: [
-    { label: "Version & Alarms", commands: "show version\nshow system alarms" },
-    { label: "Interface Terse", commands: "show interfaces terse" },
-    { label: "BGP Summary", commands: "show bgp summary" },
-  ],
-  custom: [
-    { label: "System Info", commands: "uname -a\nuptime" },
-    { label: "IP & Routes", commands: "ip addr\nip route" },
-  ],
-};
 
 export default function ActisAiAssistantPage() {
   const { currentUser, isLoading: authLoading } = useCurrentUser();
@@ -161,9 +128,11 @@ export default function ActisAiAssistantPage() {
   const [devices, setDevices] = useState<NetworkDeviceOption[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-
-  // Mobile pane toggle
-  const [mobileTab, setMobileTab] = useState<"chat" | "console">("chat");
+  const [updatingPolicy, setUpdatingPolicy] = useState(false);
+  const [policyNotice, setPolicyNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // Chat State
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -186,34 +155,11 @@ export default function ActisAiAssistantPage() {
   >({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Direct SSH & Ping Console State
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
-  const [consoleCommands, setConsoleCommands] = useState<string>(
-    "/system identity print\n/system resource print"
-  );
-  const [consoleRunning, setConsoleRunning] = useState(false);
-  const [consoleConfirmPending, setConsoleConfirmPending] = useState<{
-    riskLevel: string;
-    reasons: string[];
-    commands: string[];
-  } | null>(null);
-  const [consoleOutput, setConsoleOutput] = useState<string>("");
-  const [consoleMeta, setConsoleMeta] = useState<string>("");
-  const [consoleError, setConsoleError] = useState<string | null>(null);
-  const [copiedConsole, setCopiedConsole] = useState(false);
-  const [pingTarget, setPingTarget] = useState("8.8.8.8");
-  const [pingRunning, setPingRunning] = useState(false);
-
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const sshDevices = useMemo(
     () => devices.filter((d) => d.protocol === "ssh"),
     [devices]
-  );
-
-  const selectedDevice = useMemo(
-    () => devices.find((d) => d.id === selectedDeviceId) || null,
-    [devices, selectedDeviceId]
   );
 
   const loadInitialData = useCallback(async () => {
@@ -235,18 +181,6 @@ export default function ActisAiAssistantPage() {
         const dJson = await devRes.json();
         if (dJson?.success && Array.isArray(dJson.devices)) {
           setDevices(dJson.devices);
-          const firstSsh = dJson.devices.find(
-            (d: NetworkDeviceOption) => d.protocol === "ssh"
-          );
-          if (firstSsh) {
-            setSelectedDeviceId((prev) => prev || firstSsh.id);
-            const presets =
-              VENDOR_QUICK_CMDS[firstSsh.vendor.toLowerCase()] ||
-              VENDOR_QUICK_CMDS.custom;
-            if (presets[0]) {
-              setConsoleCommands(presets[0].commands);
-            }
-          }
         }
       }
     } catch {
@@ -276,18 +210,53 @@ export default function ActisAiAssistantPage() {
         const dJson = await parseJsonSafe(devRes);
         if (dJson?.success && Array.isArray(dJson.devices)) {
           setDevices(dJson.devices);
-          const firstSsh = dJson.devices.find(
-            (d: NetworkDeviceOption) => d.protocol === "ssh"
-          );
-          if (firstSsh) {
-            setSelectedDeviceId((prev) => prev || firstSsh.id);
-          }
         }
       }
     } catch {
       // ignore refresh failures
     }
   }, [isAdmin]);
+
+  const handlePolicyChange = async (nextPolicy: AiExecutionPolicy) => {
+    if (!aiSettings || updatingPolicy || aiSettings.executionPolicy === nextPolicy) return;
+    setUpdatingPolicy(true);
+    setPolicyNotice(null);
+    try {
+      const res = await fetch("/api/ai/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_policy",
+          executionPolicy: nextPolicy,
+        }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || "Gagal mengubah mode eksekusi AI.");
+      }
+      setAiSettings(json.settings);
+      setPolicyNotice({
+        type: "success",
+        text:
+          nextPolicy === "allow_all_with_confirm_critical"
+            ? "Mode Ubah Config Langsung aktif (perintah kritis tetap konfirmasi)."
+            : nextPolicy === "read_only_only"
+            ? "Mode Read-Only aktif (hanya perintah baca/diagnostik)."
+            : "Mode Konfirmasi Config aktif (ubah config meminta persetujuan di chat).",
+      });
+      setTimeout(() => setPolicyNotice(null), 4000);
+    } catch (err: unknown) {
+      setPolicyNotice({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Gagal memperbarui mode eksekusi.",
+      });
+    } finally {
+      setUpdatingPolicy(false);
+    }
+  };
 
   const addImageFiles = useCallback(
     async (files: FileList | File[]) => {
@@ -621,157 +590,13 @@ export default function ActisAiAssistantPage() {
     }
   };
 
-  const handleConsoleExecute = async (confirmed = false) => {
-    if (!selectedDeviceId || consoleRunning) return;
-    setConsoleRunning(true);
-    setConsoleError(null);
-    if (!confirmed) setConsoleConfirmPending(null);
-
-    try {
-      const res = await fetch("/api/ai/execute-device", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "exec",
-          deviceId: selectedDeviceId,
-          command: consoleCommands,
-          confirmed,
-        }),
-      });
-      const json = await parseJsonSafe(res);
-      if (res.status === 409 && json?.code === "CONFIRMATION_REQUIRED") {
-        setConsoleConfirmPending({
-          riskLevel: json.riskLevel,
-          reasons: json.reasons || [],
-          commands: json.commands || [],
-        });
-        return;
-      }
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error || "Eksekusi perintah SSH gagal.");
-      }
-
-      setConsoleConfirmPending(null);
-      setConsoleOutput(json.data?.output || "(ok)");
-      setConsoleMeta(
-        `${json.data?.device?.name || ""} (${json.data?.device?.host || ""}) • ${
-          json.data?.durationMs ?? 0
-        } ms`
-      );
-    } catch (err: unknown) {
-      setConsoleError(
-        err instanceof Error ? err.message : "Gagal mengeksekusi SSH."
-      );
-    } finally {
-      setConsoleRunning(false);
-    }
-  };
-
-  const handleConsoleTestSsh = async () => {
-    if (!selectedDeviceId || consoleRunning) return;
-    setConsoleRunning(true);
-    setConsoleError(null);
-    setConsoleConfirmPending(null);
-    try {
-      const res = await fetch("/api/ai/execute-device", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "test_ssh",
-          deviceId: selectedDeviceId,
-        }),
-      });
-      const json = await parseJsonSafe(res);
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error || "Tes SSH gagal.");
-      }
-      setConsoleOutput(
-        `${json.data?.message || "OK"}\n${json.data?.preview ? `\nPreview:\n${json.data.preview}` : ""}`
-      );
-      setConsoleMeta(`Tes SSH • ${json.data?.durationMs ?? 0} ms`);
-    } catch (err: unknown) {
-      setConsoleError(err instanceof Error ? err.message : "Tes SSH gagal.");
-    } finally {
-      setConsoleRunning(false);
-    }
-  };
-
-  const handleConsolePullBackup = async () => {
-    if (!selectedDeviceId || consoleRunning) return;
-    setConsoleRunning(true);
-    setConsoleError(null);
-    setConsoleConfirmPending(null);
-    try {
-      const res = await fetch("/api/ai/execute-device", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "pull_backup",
-          deviceId: selectedDeviceId,
-        }),
-      });
-      const json = await parseJsonSafe(res);
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error || "Tarik backup config gagal.");
-      }
-      const b = json.data?.backup;
-      setConsoleOutput(
-        `Backup config berhasil disimpan ke database Backup Config.\nDevice: ${json.data?.deviceName || selectedDevice?.name || "-"}\nBaris: ${b?.line_count ?? 0}\nPerubahan: ${b?.changed_from_prev ? `+${b?.diff_added ?? 0} / -${b?.diff_removed ?? 0}` : "Tidak berubah"}`
-      );
-      setConsoleMeta(`Backup Tersimpan • ${b?.line_count ?? 0} baris`);
-      await refreshDevicesOnly();
-    } catch (err: unknown) {
-      setConsoleError(
-        err instanceof Error ? err.message : "Gagal menarik backup config."
-      );
-    } finally {
-      setConsoleRunning(false);
-    }
-  };
-
-  const handleQuickPing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pingTarget.trim() || pingRunning) return;
-    setPingRunning(true);
-    setConsoleError(null);
-    try {
-      const res = await fetch("/api/ai/execute-device", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "ping",
-          target: pingTarget.trim(),
-        }),
-      });
-      const json = await parseJsonSafe(res);
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error || "Ping gagal.");
-      }
-      const d = json.data;
-      setConsoleOutput(
-        `ICMP Ping -> ${pingTarget.trim()}\nStatus: ${d.status}\nLatency: ${
-          d.latency_ms !== null ? `${d.latency_ms} ms` : "-"
-        }\nInfo: ${d.msg}`
-      );
-      setConsoleMeta(`ICMP Ping • ${d.status}`);
-    } catch (err: unknown) {
-      setConsoleError(err instanceof Error ? err.message : "Ping gagal.");
-    } finally {
-      setPingRunning(false);
-    }
-  };
-
   const handleResetChat = () => {
     setMessages([]);
     setGeminiInteractionId(null);
     setApprovalStates({});
+    setApprovalCmdDrafts({});
+    setApprovalDeviceDrafts({});
     setExpandedTraces({});
-  };
-
-  const handleLoadCommandFromAi = (cmdBlock: string) => {
-    setConsoleCommands(cmdBlock);
-    setConsoleConfirmPending(null);
-    setMobileTab("console");
   };
 
   // Hard UI guard: Non-administrator cannot access or use AI page
@@ -825,17 +650,63 @@ export default function ActisAiAssistantPage() {
                   {aiSettings.provider} &bull; {aiSettings.model}
                 </span>
               )}
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+              <Link
+                href="/backups"
+                title="Kelola daftar perangkat SSH di menu Backup Config"
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition"
+              >
                 {sshDevices.length} Perangkat SSH Siap
-              </span>
+              </Link>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Asisten AI untuk eksekusi &amp; diagnosa perangkat network via SSH/ICMP, panduan seluruh fitur ACTIS, serta tanya jawab teknis umum.
+              Asisten AI untuk membaca, mengubah konfigurasi, backup, &amp; diagnosa perangkat network langsung lewat obrolan, panduan fitur ACTIS, serta tanya jawab umum.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {aiSettings && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs">
+              <ShieldAlert
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  aiSettings.executionPolicy === "allow_all_with_confirm_critical"
+                    ? "text-emerald-600"
+                    : aiSettings.executionPolicy === "read_only_only"
+                    ? "text-slate-500"
+                    : "text-amber-600"
+                }`}
+              />
+              <select
+                value={aiSettings.executionPolicy}
+                disabled={updatingPolicy}
+                onChange={(e) =>
+                  handlePolicyChange(e.target.value as AiExecutionPolicy)
+                }
+                aria-label="Mode Eksekusi Perangkat AI"
+                className="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 outline-none cursor-pointer disabled:opacity-60"
+              >
+                <option
+                  value="allow_all_with_confirm_critical"
+                  className="bg-white dark:bg-slate-900"
+                >
+                  Mode: Ubah Config Langsung
+                </option>
+                <option
+                  value="approval_for_config"
+                  className="bg-white dark:bg-slate-900"
+                >
+                  Mode: Konfirmasi Config
+                </option>
+                <option
+                  value="read_only_only"
+                  className="bg-white dark:bg-slate-900"
+                >
+                  Mode: Read-Only
+                </option>
+              </select>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleResetChat}
@@ -856,6 +727,26 @@ export default function ActisAiAssistantPage() {
         </div>
       </div>
 
+      {/* Inline Policy Switch Notice */}
+      {policyNotice && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+            policyNotice.type === "success"
+              ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+              : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+          }`}
+        >
+          <span>{policyNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setPolicyNotice(null)}
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Warning Banner when API Key missing */}
       {!loadingInit &&
         aiSettings &&
@@ -870,7 +761,7 @@ export default function ActisAiAssistantPage() {
                 </p>
                 <p className="text-[11px] opacity-90 mt-0.5">
                   Masukkan Gemini / OpenAI / Anthropic API Key atau pilih Ollama lokal melalui{" "}
-                  <strong>Pengaturan AI</strong>. Konsol SSH &amp; Ping langsung di sebelah kanan tetap siap dipakai kapan saja.
+                  <strong>Pengaturan AI</strong> untuk mulai menggunakan asisten AI dan mengelola perangkat jaringan via chat.
                 </p>
               </div>
             </div>
@@ -884,64 +775,32 @@ export default function ActisAiAssistantPage() {
           </div>
         )}
 
-      {/* Mobile View Switcher */}
-      <div className="xl:hidden grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-        <button
-          type="button"
-          onClick={() => setMobileTab("chat")}
-          className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-            mobileTab === "chat"
-              ? "bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs"
-              : "text-slate-600 dark:text-slate-400"
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span>Chat AI Agent</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobileTab("console")}
-          className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-            mobileTab === "console"
-              ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs"
-              : "text-slate-600 dark:text-slate-400"
-          }`}
-        >
-          <Terminal className="w-3.5 h-3.5" />
-          <span>Konsol SSH &amp; Ping ({sshDevices.length})</span>
-        </button>
-      </div>
-
-      {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* LEFT: AI Chat Workspace */}
-        <div
-          onDragOver={(e) => {
-            if (e.dataTransfer?.types?.includes("Files")) {
-              e.preventDefault();
-              setIsDraggingImages(true);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-            setIsDraggingImages(false);
-          }}
-          onDrop={(e) => {
+      {/* Full-Width AI Chat Workspace */}
+      <div
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) {
             e.preventDefault();
-            setIsDraggingImages(false);
-            if (e.dataTransfer?.files?.length) {
-              addImageFiles(e.dataTransfer.files);
-            }
-          }}
-          className={`relative xl:col-span-7 2xl:col-span-8 bg-white dark:bg-slate-900 border ${
-            isDraggingImages
-              ? "border-indigo-500 ring-2 ring-indigo-500/30"
-              : "border-slate-200/90 dark:border-slate-800"
-          } rounded-2xl shadow-sm flex flex-col overflow-hidden ${
-            mobileTab === "chat" ? "flex" : "hidden xl:flex"
-          }`}
-          style={{ minHeight: "640px", maxHeight: "78vh" }}
-        >
+            setIsDraggingImages(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setIsDraggingImages(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingImages(false);
+          if (e.dataTransfer?.files?.length) {
+            addImageFiles(e.dataTransfer.files);
+          }
+        }}
+        className={`relative w-full bg-white dark:bg-slate-900 border ${
+          isDraggingImages
+            ? "border-indigo-500 ring-2 ring-indigo-500/30"
+            : "border-slate-200/90 dark:border-slate-800"
+        } rounded-2xl shadow-sm flex flex-col overflow-hidden`}
+        style={{ minHeight: "620px", maxHeight: "80vh" }}
+      >
           {isDraggingImages && (
             <div className="absolute inset-0 z-20 bg-indigo-600/10 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
               <div className="px-5 py-3 rounded-2xl bg-indigo-600 text-white text-xs sm:text-sm font-bold shadow-lg flex items-center gap-2">
@@ -962,8 +821,7 @@ export default function ActisAiAssistantPage() {
                     Halo {currentUser?.nama || "Administrator"}, ada yang bisa saya bantu?
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Saya dapat mengeksekusi &amp; mendiagnosa perangkat MikroTik/Huawei/Cisco/Juniper Anda lewat SSH,
-                    memeriksa data live ACTIS, menjelaskan fitur web-app, atau membahas topik teknis jaringan maupun umum.
+                    Minta saya membaca, mengubah konfigurasi, mem-backup, atau mendiagnosa perangkat MikroTik/Huawei/Cisco/Juniper Anda langsung lewat obrolan ini (bisa juga upload / paste screenshot), memeriksa data live ACTIS, atau bertanya hal teknis umum.
                   </p>
                 </div>
 
@@ -1096,10 +954,7 @@ export default function ActisAiAssistantPage() {
                         )}
 
                         {/* Markdown Reply */}
-                        <AiMarkdownRenderer
-                          content={msg.content}
-                          onLoadCommandToConsole={handleLoadCommandFromAi}
-                        />
+                        <AiMarkdownRenderer content={msg.content} />
 
                         {/* Pending Command / Device Write Approval Cards */}
                         {msg.pendingApprovals && msg.pendingApprovals.length > 0 && (
@@ -1552,245 +1407,6 @@ export default function ActisAiAssistantPage() {
               <span>Hanya Administrator dapat mengeksekusi &amp; menulis perangkat</span>
             </div>
           </form>
-        </div>
-
-        {/* RIGHT: Direct SSH & Ping Network Console */}
-        <div
-          className={`xl:col-span-5 2xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3.5 ${
-            mobileTab === "console" ? "block" : "hidden xl:block"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                <Terminal className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-                  Konsol Eksekusi Network (SSH)
-                </h2>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                  Terhubung ke daftar perangkat pada menu{" "}
-                  <Link href="/backups" className="text-blue-600 hover:underline font-semibold">
-                    Backup Config
-                  </Link>
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Device Selector */}
-          <div className="space-y-1.5 text-xs">
-            <label className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <Server className="w-3.5 h-3.5 text-blue-600" />
-              <span>Pilih Perangkat Target (SSH)</span>
-            </label>
-            <div className="flex gap-2">
-              <select
-                value={selectedDeviceId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedDeviceId(id);
-                  setConsoleConfirmPending(null);
-                  const dev = devices.find((d) => d.id === id);
-                  if (dev) {
-                    const presets =
-                      VENDOR_QUICK_CMDS[dev.vendor.toLowerCase()] ||
-                      VENDOR_QUICK_CMDS.custom;
-                    if (presets[0]) setConsoleCommands(presets[0].commands);
-                  }
-                }}
-                className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-              >
-                {sshDevices.length === 0 ? (
-                  <option value="">Belum ada perangkat SSH terdaftar</option>
-                ) : (
-                  sshDevices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.vendor.toUpperCase()} • {d.host}:{d.port})
-                    </option>
-                  ))
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={handleConsoleTestSsh}
-                disabled={!selectedDeviceId || consoleRunning}
-                className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                Tes SSH
-              </button>
-              <button
-                type="button"
-                onClick={handleConsolePullBackup}
-                disabled={!selectedDeviceId || consoleRunning}
-                className="px-2.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0 inline-flex items-center gap-1"
-                title="Tarik & simpan snapshot backup terbaru ke database Backup Config"
-              >
-                <Archive className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Backup</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Vendor Presets */}
-          {selectedDevice && (
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                VENDOR_QUICK_CMDS[selectedDevice.vendor.toLowerCase()] ||
-                VENDOR_QUICK_CMDS.custom
-              ).map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => {
-                    setConsoleCommands(preset.commands);
-                    setConsoleConfirmPending(null);
-                  }}
-                  className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer transition"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Command Textarea */}
-          <div className="space-y-1.5 text-xs">
-            <label className="font-bold text-slate-700 dark:text-slate-300 block">
-              Perintah CLI (1 perintah per baris)
-            </label>
-            <textarea
-              rows={4}
-              value={consoleCommands}
-              onChange={(e) => {
-                setConsoleCommands(e.target.value);
-                setConsoleConfirmPending(null);
-              }}
-              placeholder="Contoh MikroTik: /interface print"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-950 text-emerald-300 font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-            <button
-              type="button"
-              onClick={() => handleConsoleExecute(false)}
-              disabled={!selectedDeviceId || consoleRunning || !consoleCommands.trim()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50 transition"
-            >
-              {consoleRunning ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
-              )}
-              <span>Eksekusi ke Perangkat</span>
-            </button>
-          </div>
-
-          {/* Inline Confirmation Banner if Configuration/Critical */}
-          {consoleConfirmPending && (
-            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 space-y-2 text-xs">
-              <p className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                Konfirmasi Eksekusi ({consoleConfirmPending.riskLevel.toUpperCase()})
-              </p>
-              <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                {consoleConfirmPending.reasons[0] ||
-                  "Perintah terdeteksi mengubah konfigurasi atau berdampak kritis."}
-              </p>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleConsoleExecute(true)}
-                  disabled={consoleRunning}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
-                >
-                  Ya, Tetap Eksekusi
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConsoleConfirmPending(null)}
-                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Live ICMP Ping Mini Tool */}
-          <form
-            onSubmit={handleQuickPing}
-            className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs"
-          >
-            <Activity className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <input
-              type="text"
-              value={pingTarget}
-              onChange={(e) => setPingTarget(e.target.value)}
-              placeholder="IP / Host untuk Ping..."
-              className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono text-xs outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <button
-              type="submit"
-              disabled={pingRunning || !pingTarget.trim()}
-              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              {pingRunning ? "..." : "Ping"}
-            </button>
-          </form>
-
-          {/* Terminal Error / Output Box */}
-          {consoleError && (
-            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-[11px] font-semibold">
-              {consoleError}
-            </div>
-          )}
-
-          {consoleOutput && (
-            <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950 text-slate-100">
-              <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 text-[10px]">
-                <span className="font-mono text-slate-400 truncate">
-                  {consoleMeta || "Terminal Output"}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(consoleOutput);
-                      setCopiedConsole(true);
-                      setTimeout(() => setCopiedConsole(false), 1500);
-                    }}
-                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedConsole ? (
-                      <Check className="w-3 h-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedConsole ? "Disalin" : "Salin"}</span>
-                  </button>
-                </div>
-              </div>
-              <pre className="p-3 max-h-60 overflow-auto text-[11px] font-mono text-emerald-300 whitespace-pre-wrap break-all leading-relaxed">
-                {consoleOutput}
-              </pre>
-              <div className="px-3 py-2 bg-slate-900 border-t border-slate-800 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileTab("chat");
-                    sendChatMessage(
-                      `Berikut output dari konsol ${consoleMeta || "perangkat"}:\n\`\`\`\n${consoleOutput.slice(0, 6000)}\n\`\`\`\nTolong analisis status, potensi masalah, dan sarankan langkah berikutnya.`
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer transition"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Analisis Output dengan AI</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
 
       {/* Image Lightbox Modal */}

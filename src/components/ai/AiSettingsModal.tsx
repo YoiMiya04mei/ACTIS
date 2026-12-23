@@ -405,7 +405,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
                 Ketat (Read-Only) — Hanya eksekusi show / display / print / ping via SSH
               </option>
               <option value="allow_all_with_confirm_critical">
-                Otomatis Penuh — Diagnostik &amp; ubah config berjalan otomatis (Reboot/Reset tetap konfirmasi)
+                Ubah Config Langsung — Diagnostik &amp; ubah config lewat chat AI otomatis jalan (Reboot/Reset tetap konfirmasi)
               </option>
             </select>
           </div>
