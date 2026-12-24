@@ -17,6 +17,12 @@ const nextConfig: NextConfig = {
     "exceljs",
     "pptxgenjs",
   ],
+  outputFileTracingIncludes: {
+    "/api/**/*": [
+      "./node_modules/generator-function/**/*",
+      "./node_modules/async-function/**/*",
+    ],
+  },
   experimental: {
     middlewareClientMaxBodySize: "150mb",
     serverActions: {

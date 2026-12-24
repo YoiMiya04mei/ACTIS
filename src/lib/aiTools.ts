@@ -16,19 +16,38 @@ import { pingHost } from "@/lib/icmpMonitorService";
 import { recordActivity } from "@/lib/activityLogService";
 import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
 import type { AiExecutionPolicy } from "@/lib/aiSettingsStore";
-import {
-  normalizeAiFileFormat,
-  saveAiGeneratedFile,
-  type AiDocumentSection,
-  type AiGeneratedFileMeta,
-  type AiPresentationSlide,
-  type AiSpreadsheetSheet,
+import type {
+  AiDocumentSection,
+  AiGeneratedFileMeta,
+  AiPresentationSlide,
+  AiSpreadsheetSheet,
 } from "@/lib/aiFileGenerator";
-import {
-  ACTIS_EXPORT_DATASETS,
-  exportActisDatasetToFile,
-  normalizeExportDataset,
-} from "@/lib/aiDataExporter";
+
+const AI_EXPORT_DATASET_ENUM = [
+  "pop_sites",
+  "enterprise",
+  "orders",
+  "icmp_monitors",
+  "backhaul_telkom",
+  "network_devices",
+  "inventory",
+  "activity_logs",
+  "users",
+  "summary",
+] as const;
+
+function shortFormatLabel(raw: unknown): string {
+  const clean = String(raw || "docx")
+    .toLowerCase()
+    .trim()
+    .replace(/^\./, "");
+  if (clean === "word" || clean === "doc") return "docx";
+  if (clean === "powerpoint" || clean === "ppt") return "pptx";
+  if (clean === "excel" || clean === "xls") return "xlsx";
+  if (clean === "markdown") return "md";
+  if (clean === "text") return "txt";
+  return clean || "docx";
+}
 
 export interface AiToolDeclaration {
   name: string;
@@ -401,7 +420,7 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
       properties: {
         dataset: {
           type: "string",
-          enum: [...ACTIS_EXPORT_DATASETS],
+          enum: [...AI_EXPORT_DATASET_ENUM],
           description:
             "Jenis data ACTIS: pop_sites, enterprise, orders, icmp_monitors, backhaul_telkom, network_devices, inventory, activity_logs, users, atau summary (gabungan semua modul).",
         },
@@ -493,9 +512,9 @@ export async function executeActisAiTool(
         : toolName === "create_network_device" || toolName === "update_network_device"
         ? "Menyiapkan formulir konfirmasi perubahan perangkat..."
         : toolName === "create_document_file"
-        ? `Membuat file .${normalizeAiFileFormat(rawArgs.format)} (${rawArgs.title || "dokumen"})...`
+        ? `Membuat file .${shortFormatLabel(rawArgs.format)} (${rawArgs.title || "dokumen"})...`
         : toolName === "export_actis_data"
-        ? `Mengekspor data live '${rawArgs.dataset || "summary"}' ke .${normalizeAiFileFormat(rawArgs.format || "xlsx")}...`
+        ? `Mengekspor data live '${rawArgs.dataset || "summary"}' ke .${shortFormatLabel(rawArgs.format || "xlsx")}...`
         : "Mengambil ringkasan operasional ACTIS...",
   });
 
@@ -1256,6 +1275,9 @@ export async function executeActisAiTool(
     }
 
     if (toolName === "create_document_file") {
+      const { normalizeAiFileFormat, saveAiGeneratedFile } = await import(
+        "@/lib/aiFileGenerator"
+      );
       const format = normalizeAiFileFormat(rawArgs.format);
       const title = String(rawArgs.title || "Dokumen ACTIS AI").trim().slice(0, 140);
       const filename = typeof rawArgs.filename === "string" ? rawArgs.filename : title;
@@ -1320,6 +1342,13 @@ export async function executeActisAiTool(
     }
 
     if (toolName === "export_actis_data") {
+      const [
+        { normalizeAiFileFormat },
+        { ACTIS_EXPORT_DATASETS, exportActisDatasetToFile, normalizeExportDataset },
+      ] = await Promise.all([
+        import("@/lib/aiFileGenerator"),
+        import("@/lib/aiDataExporter"),
+      ]);
       const dataset = normalizeExportDataset(rawArgs.dataset);
       if (!dataset) {
         return {

@@ -187,6 +187,7 @@ export default function ActisAiAssistantPage() {
   // AI Settings & Device Inventory
   const [aiSettings, setAiSettings] = useState<SafeAiSettings | null>(null);
   const [aiPresets, setAiPresets] = useState<any>(null);
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [devices, setDevices] = useState<NetworkDeviceOption[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -243,14 +244,25 @@ export default function ActisAiAssistantPage() {
         fetch("/api/ai/execute-device", { cache: "no-store" }),
       ]);
       if (settingsRes.ok) {
-        const sJson = await settingsRes.json();
+        const sJson = await parseJsonSafe(settingsRes);
         if (sJson?.success) {
           setAiSettings(sJson.settings || null);
           setAiPresets(sJson.presets || null);
+          setSettingsLoadError(null);
+        } else {
+          setSettingsLoadError(sJson?.error || "Gagal memuat pengaturan AI.");
         }
+      } else {
+        await parseJsonSafe(settingsRes).catch((err) => {
+          setSettingsLoadError(
+            err instanceof Error
+              ? err.message
+              : `Gagal memuat pengaturan AI (HTTP ${settingsRes.status}).`
+          );
+        });
       }
       if (devRes.ok) {
-        const dJson = await devRes.json();
+        const dJson = await parseJsonSafe(devRes);
         if (dJson?.success && Array.isArray(dJson.devices)) {
           setDevices(dJson.devices);
         }
@@ -1941,8 +1953,10 @@ export default function ActisAiAssistantPage() {
         onClose={() => setIsSettingsOpen(false)}
         settings={aiSettings}
         presets={aiPresets}
+        loadError={settingsLoadError}
         onSaved={(next) => {
           setAiSettings(next);
+          setSettingsLoadError(null);
         }}
       />
     </div>

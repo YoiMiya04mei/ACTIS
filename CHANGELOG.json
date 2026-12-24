@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.76",
+      "date": "2026-12-24T14:32:05+07:00",
+      "title": "Fix Error Koneksi Semua API Key AI (MODULE_NOT_FOUND Standalone module-sync)",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Perbaiki error 'Unexpected token <, <!DOCTYPE' pada semua provider AI (/api/ai/settings, /api/ai/chat, dll.) akibat file generator-function/require.mjs dan async-function/require.mjs tidak ikut tersalin oleh file tracer Next.js 15 standalone pada Node 22 dengan menambahkan outputFileTracingIncludes di next.config.ts."
+        },
+        {
+          "type": "improve",
+          "text": "Ubah import mesin pembuat dokumen (docx, exceljs, pptxgenjs, jspdf) pada aiTools.ts menjadi dynamic import agar endpoint /api/ai/settings tetap ringan dan terisolasi dari library ekspor."
+        },
+        {
+          "type": "improve",
+          "text": "Tambahkan safe JSON parsing dan tampilan error jelas pada modal Pengaturan AI apabila endpoint mengembalikan respons HTML non-JSON."
+        }
+      ]
+    },
+    {
       "version": "1.2.75",
       "date": "2026-12-24T14:07:27+07:00",
       "title": "Generasi File DOCX, PPTX, XLSX, PDF, CSV & Export Data Live di ACTIS AI",

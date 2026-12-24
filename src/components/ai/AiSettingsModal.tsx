@@ -34,7 +34,29 @@ interface AiSettingsModalProps {
   onClose: () => void;
   settings: SafeAiSettings | null;
   presets: Record<AiProviderType, PresetEntry> | null;
+  loadError?: string | null;
   onSaved: (next: SafeAiSettings) => void;
+}
+
+async function parseJsonSafe(res: Response): Promise<any> {
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("application/json")) {
+    return res.json();
+  }
+  const text = await res.text().catch(() => "");
+  if (text.trim().startsWith("<")) {
+    const title = text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim();
+    throw new Error(
+      `Server mengembalikan halaman error HTML (HTTP ${res.status}${
+        title ? `: ${title}` : ""
+      }). Cek log container ACTIS atau pastikan build terbaru sudah terpasang.`
+    );
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(text.slice(0, 220) || `HTTP ${res.status} respons tidak valid.`);
+  }
 }
 
 export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
@@ -42,6 +64,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
   onClose,
   settings,
   presets,
+  loadError,
   onSaved,
 }) => {
   const [provider, setProvider] = useState<AiProviderType>("gemini");
@@ -105,7 +128,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           apiKey: apiKeyInput.trim() || undefined,
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json.success) {
         throw new Error(json?.error || "Tes koneksi gagal.");
       }
@@ -142,7 +165,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           customSystemNotes,
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (!res.ok || !json.success) {
         throw new Error(json?.error || "Gagal menyimpan pengaturan.");
       }
@@ -192,6 +215,13 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSave} className="p-5 space-y-4 overflow-y-auto text-xs flex-1">
+          {loadError && !statusNotice && (
+            <div className="p-3 rounded-xl border bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{loadError}</span>
+            </div>
+          )}
+
           {statusNotice && (
             <div
               className={`p-3 rounded-xl border flex items-start gap-2 ${
