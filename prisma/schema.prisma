@@ -1095,12 +1095,30 @@ model AiChatMessage {
   traces_json            String?       @db.Text
   pending_approvals_json String?       @db.Text
   approval_states_json   String?       @db.Text
+  generated_files_json   String?       @db.Text
   tokens_used            Int?
   is_error               Boolean       @default(false)
   created_at             DateTime      @default(now())
 
   @@index([session_id, created_at])
   @@map("ai_chat_messages")
+}
+
+model AiGeneratedFile {
+  id            String   @id @default(uuid())
+  user_id       String
+  session_id    String?
+  filename      String
+  format        String   // docx, pptx, xlsx, pdf, csv, md, txt, json
+  mime_type     String
+  size_bytes    Int
+  content_bytes Bytes
+  description   String?  @db.Text
+  created_at    DateTime @default(now())
+
+  @@index([user_id, created_at])
+  @@index([session_id])
+  @@map("ai_generated_files")
 }
 
 

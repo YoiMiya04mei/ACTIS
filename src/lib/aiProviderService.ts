@@ -13,6 +13,7 @@ import {
   type AiToolTrace,
 } from "@/lib/aiTools";
 import type { ValidatedAiImage } from "@/lib/aiImageUtils";
+import type { AiGeneratedFileMeta } from "@/lib/aiFileGenerator";
 
 export interface AiChatHistoryMessage {
   role: "user" | "assistant";
@@ -27,6 +28,7 @@ export interface AiChatResult {
   interactionId?: string | null;
   traces: AiToolTrace[];
   pendingApprovals: AiPendingCommandAction[];
+  generatedFiles: AiGeneratedFileMeta[];
   tokensUsed?: number | null;
 }
 
@@ -426,6 +428,7 @@ async function runAnthropicTurn(params: {
 }
 
 export async function runActisAiChat(params: {
+  sessionId?: string | null;
   message: string;
   history: AiChatHistoryMessage[];
   images?: ValidatedAiImage[];
@@ -467,12 +470,14 @@ export async function runActisAiChat(params: {
 
   const images = Array.isArray(params.images) ? params.images : [];
   const ctx: AiToolExecutionContext = {
+    sessionId: params.sessionId || null,
     adminUser: params.adminUser,
     clientIp: params.clientIp,
     userAgent: params.userAgent,
     executionPolicy: config.executionPolicy,
     traces: [],
     pendingApprovals: [],
+    generatedFiles: [],
     onProgress: params.onProgress,
   };
 
@@ -495,6 +500,7 @@ export async function runActisAiChat(params: {
       interactionId: out.interactionId,
       traces: ctx.traces,
       pendingApprovals: ctx.pendingApprovals,
+      generatedFiles: ctx.generatedFiles,
       tokensUsed: out.tokensUsed,
     };
   }
@@ -516,6 +522,7 @@ export async function runActisAiChat(params: {
       model: config.model,
       traces: ctx.traces,
       pendingApprovals: ctx.pendingApprovals,
+      generatedFiles: ctx.generatedFiles,
       tokensUsed: out.tokensUsed,
     };
   }
@@ -537,6 +544,7 @@ export async function runActisAiChat(params: {
     model: config.model,
     traces: ctx.traces,
     pendingApprovals: ctx.pendingApprovals,
+    generatedFiles: ctx.generatedFiles,
     tokensUsed: out.tokensUsed,
   };
 }

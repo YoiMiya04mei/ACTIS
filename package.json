@@ -1,6 +1,6 @@
 {
   "name": "actis",
-  "version": "1.2.74",
+  "version": "1.2.75",
   "private": true,
   "scripts": {
     "predev": "node scripts/sync-pdfjs-assets.js && node scripts/sync-build-info.js",
@@ -31,9 +31,12 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "diff": "^9.0.0",
+    "docx": "^9.20.0",
+    "exceljs": "^4.4.0",
     "html2canvas-pro": "^2.6.3",
     "imapflow": "^2.12.2",
     "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "jszip": "^3.10.2",
     "lucide-react": "^1.16.0",
     "mailparser": "^3.15.1",
@@ -41,6 +44,7 @@
     "nodemailer": "^10.6.1",
     "pdfjs-dist": "^6.5.438",
     "pino": "^10.4.0",
+    "pptxgenjs": "^4.0.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

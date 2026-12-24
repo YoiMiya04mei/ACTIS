@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import type { ValidatedAiImage } from "@/lib/aiImageUtils";
 import type { AiPendingCommandAction, AiToolTrace } from "@/lib/aiTools";
 import type { AiChatHistoryMessage } from "@/lib/aiProviderService";
+import type { AiGeneratedFileMeta } from "@/lib/aiFileGenerator";
 
 export const MAX_STORED_IMAGE_BYTES = 1_500_000; // 1.5 MB per thumbnail stored in PostgreSQL
 
@@ -36,6 +37,7 @@ export interface SerializedAiChatMessage {
   traces?: AiToolTrace[];
   pendingApprovals?: AiPendingCommandAction[];
   approvalStates?: Record<string, Record<string, unknown>>;
+  generatedFiles?: AiGeneratedFileMeta[];
   tokensUsed?: number | null;
   isError?: boolean;
 }
@@ -176,6 +178,10 @@ export async function getAiChatSessionDetail(
         m.approval_states_json,
         {}
       );
+      const generatedFiles = safeJsonParse<AiGeneratedFileMeta[]>(
+        m.generated_files_json,
+        []
+      );
       return {
         id: m.id,
         role: m.role === "assistant" ? "assistant" : "user",
@@ -188,6 +194,7 @@ export async function getAiChatSessionDetail(
         pendingApprovals: pendingApprovals.length > 0 ? pendingApprovals : undefined,
         approvalStates:
           Object.keys(approvalStates).length > 0 ? approvalStates : undefined,
+        generatedFiles: generatedFiles.length > 0 ? generatedFiles : undefined,
         tokensUsed: m.tokens_used,
         isError: m.is_error,
       };
@@ -282,6 +289,7 @@ export async function appendAiChatMessage(params: {
   model?: string | null;
   traces?: AiToolTrace[];
   pendingApprovals?: AiPendingCommandAction[];
+  generatedFiles?: AiGeneratedFileMeta[];
   tokensUsed?: number | null;
   isError?: boolean;
   geminiInteractionId?: string | null;
@@ -307,6 +315,10 @@ export async function appendAiChatMessage(params: {
         pending_approvals_json:
           params.pendingApprovals && params.pendingApprovals.length > 0
             ? JSON.stringify(params.pendingApprovals)
+            : null,
+        generated_files_json:
+          params.generatedFiles && params.generatedFiles.length > 0
+            ? JSON.stringify(params.generatedFiles)
             : null,
         tokens_used:
           typeof params.tokensUsed === "number" ? params.tokensUsed : null,

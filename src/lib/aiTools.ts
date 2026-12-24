@@ -16,6 +16,19 @@ import { pingHost } from "@/lib/icmpMonitorService";
 import { recordActivity } from "@/lib/activityLogService";
 import { isRestrictedNetworkTarget } from "@/lib/networkSafety";
 import type { AiExecutionPolicy } from "@/lib/aiSettingsStore";
+import {
+  normalizeAiFileFormat,
+  saveAiGeneratedFile,
+  type AiDocumentSection,
+  type AiGeneratedFileMeta,
+  type AiPresentationSlide,
+  type AiSpreadsheetSheet,
+} from "@/lib/aiFileGenerator";
+import {
+  ACTIS_EXPORT_DATASETS,
+  exportActisDatasetToFile,
+  normalizeExportDataset,
+} from "@/lib/aiDataExporter";
 
 export interface AiToolDeclaration {
   name: string;
@@ -67,6 +80,7 @@ export interface AiPendingCommandAction {
 }
 
 export interface AiToolExecutionContext {
+  sessionId?: string | null;
   adminUser: {
     id: string;
     nama: string;
@@ -78,6 +92,7 @@ export interface AiToolExecutionContext {
   executionPolicy: AiExecutionPolicy;
   traces: AiToolTrace[];
   pendingApprovals: AiPendingCommandAction[];
+  generatedFiles: AiGeneratedFileMeta[];
   onProgress?: (event: {
     type: "status" | "trace";
     message?: string;
@@ -283,6 +298,136 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
       },
     },
   },
+  {
+    name: "create_document_file",
+    description:
+      "Membuat file biner/teks asli siap unduh langsung di obrolan AI (Word .docx, PowerPoint .pptx, Excel .xlsx, PDF .pdf, CSV .csv, Markdown .md, Text .txt, atau JSON .json). Gunakan tool ini untuk membuat dokumentasi, panduan, laporan custom, proposal, slide presentasi, tabel, atau rekap data hasil analisis.",
+    parameters: {
+      type: "object",
+      properties: {
+        format: {
+          type: "string",
+          enum: ["docx", "pptx", "xlsx", "pdf", "csv", "md", "txt", "json"],
+          description: "Format output file yang diminta.",
+        },
+        filename: {
+          type: "string",
+          description: "Nama file tanpa/dengan ekstensi (misal: panduan-actis-lengkap).",
+        },
+        title: {
+          type: "string",
+          description: "Judul utama dokumen / presentasi / laporan.",
+        },
+        subtitle: {
+          type: "string",
+          description: "Subjudul atau ringkasan singkat (opsional).",
+        },
+        sections: {
+          type: "array",
+          description: "Daftar bagian dokumen (cocok untuk docx, pdf, md, txt).",
+          items: {
+            type: "object",
+            properties: {
+              heading: { type: "string" },
+              paragraphs: { type: "array", items: { type: "string" } },
+              bullets: { type: "array", items: { type: "string" } },
+              code: { type: "string" },
+              table: {
+                type: "object",
+                properties: {
+                  headers: { type: "array", items: { type: "string" } },
+                  rows: {
+                    type: "array",
+                    items: { type: "array", items: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        slides: {
+          type: "array",
+          description: "Daftar slide presentasi (khusus pptx; opsional jika sections diisi).",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              subtitle: { type: "string" },
+              bullets: { type: "array", items: { type: "string" } },
+              notes: { type: "string" },
+              table: {
+                type: "object",
+                properties: {
+                  headers: { type: "array", items: { type: "string" } },
+                  rows: {
+                    type: "array",
+                    items: { type: "array", items: { type: "string" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        sheets: {
+          type: "array",
+          description: "Daftar sheet workbook (khusus xlsx/csv; opsional jika sections berisi tabel).",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              title: { type: "string" },
+              columns: { type: "array", items: { type: "string" } },
+              rows: {
+                type: "array",
+                items: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+        },
+        raw_content: {
+          type: "string",
+          description: "Isi teks/markdown mentah opsional jika tidak memakai sections/slides/sheets.",
+        },
+      },
+      required: ["format", "title"],
+    },
+  },
+  {
+    name: "export_actis_data",
+    description:
+      "Menarik dan mengekspor data LIVE langsung dari database PostgreSQL ACTIS menjadi file siap unduh (.xlsx, .csv, .pdf, .docx, .pptx, atau .json). Kredensial sensitif (password/private key) otomatis dikecualikan.",
+    parameters: {
+      type: "object",
+      properties: {
+        dataset: {
+          type: "string",
+          enum: [...ACTIS_EXPORT_DATASETS],
+          description:
+            "Jenis data ACTIS: pop_sites, enterprise, orders, icmp_monitors, backhaul_telkom, network_devices, inventory, activity_logs, users, atau summary (gabungan semua modul).",
+        },
+        format: {
+          type: "string",
+          enum: ["xlsx", "csv", "pdf", "docx", "pptx", "json"],
+          description: "Format file hasil export (default xlsx).",
+        },
+        filename: { type: "string", description: "Nama file opsional." },
+        title: { type: "string", description: "Judul laporan opsional." },
+        status_filter: {
+          type: "string",
+          description: "Filter status opsional (misal: Active, DOWN, UP, In Progress).",
+        },
+        search: {
+          type: "string",
+          description: "Filter kata kunci pencarian opsional.",
+        },
+        limit: {
+          type: "number",
+          description: "Batas maksimum baris (default 500, maks 2000).",
+        },
+      },
+      required: ["dataset", "format"],
+    },
+  },
 ];
 
 async function resolveRegisteredDevice(args: Record<string, unknown>) {
@@ -347,6 +492,10 @@ export async function executeActisAiTool(
         ? `Melakukan ICMP Ping ke ${rawArgs.target || "target"}...`
         : toolName === "create_network_device" || toolName === "update_network_device"
         ? "Menyiapkan formulir konfirmasi perubahan perangkat..."
+        : toolName === "create_document_file"
+        ? `Membuat file .${normalizeAiFileFormat(rawArgs.format)} (${rawArgs.title || "dokumen"})...`
+        : toolName === "export_actis_data"
+        ? `Mengekspor data live '${rawArgs.dataset || "summary"}' ke .${normalizeAiFileFormat(rawArgs.format || "xlsx")}...`
         : "Mengambil ringkasan operasional ACTIS...",
   });
 
@@ -1102,6 +1251,128 @@ export async function executeActisAiTool(
           devicePayload: pending.devicePayload,
           message:
             "Kartu konfirmasi update perangkat sudah ditampilkan di UI agar Administrator dapat meninjau perubahan sebelum disimpan.",
+        },
+      };
+    }
+
+    if (toolName === "create_document_file") {
+      const format = normalizeAiFileFormat(rawArgs.format);
+      const title = String(rawArgs.title || "Dokumen ACTIS AI").trim().slice(0, 140);
+      const filename = typeof rawArgs.filename === "string" ? rawArgs.filename : title;
+      const subtitle = typeof rawArgs.subtitle === "string" ? rawArgs.subtitle : undefined;
+      const sections = Array.isArray(rawArgs.sections)
+        ? (rawArgs.sections as AiDocumentSection[])
+        : undefined;
+      const slides = Array.isArray(rawArgs.slides)
+        ? (rawArgs.slides as AiPresentationSlide[])
+        : undefined;
+      const sheets = Array.isArray(rawArgs.sheets)
+        ? (rawArgs.sheets as AiSpreadsheetSheet[])
+        : undefined;
+      const rawContent =
+        typeof rawArgs.raw_content === "string" ? rawArgs.raw_content : undefined;
+
+      const fileMeta = await saveAiGeneratedFile({
+        userId: ctx.adminUser.id,
+        sessionId: ctx.sessionId || null,
+        spec: {
+          format,
+          filename,
+          title,
+          subtitle,
+          author: ctx.adminUser.nama,
+          description: subtitle || `Dokumen ${format.toUpperCase()} dibuat oleh ACTIS AI`,
+          sections,
+          slides,
+          sheets,
+          rawContent,
+        },
+      });
+
+      ctx.generatedFiles.push(fileMeta);
+      recordActivity({
+        nama_lengkap: ctx.adminUser.nama,
+        email: ctx.adminUser.email,
+        ip_address: ctx.clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Membuat File: ${fileMeta.filename}`,
+        detail: `Format=${fileMeta.format.toUpperCase()}, Size=${fileMeta.sizeBytes} bytes`,
+        user_agent: ctx.userAgent,
+      }).catch(() => {});
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: { format, title, filename },
+        status: "success",
+        summary: `File siap diunduh: ${fileMeta.filename} (${Math.max(1, Math.round(fileMeta.sizeBytes / 1024))} KB)`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          status: "file_created",
+          file: fileMeta,
+          message: `File '${fileMeta.filename}' berhasil dibuat dan kartu unduhan sudah ditampilkan di bawah balasan chat.`,
+        },
+      };
+    }
+
+    if (toolName === "export_actis_data") {
+      const dataset = normalizeExportDataset(rawArgs.dataset);
+      if (!dataset) {
+        return {
+          ok: false,
+          data: {
+            error: `Dataset '${rawArgs.dataset}' tidak dikenali. Pilih salah satu: ${ACTIS_EXPORT_DATASETS.join(", ")}.`,
+          },
+        };
+      }
+      const format = normalizeAiFileFormat(rawArgs.format || "xlsx");
+      const exported = await exportActisDatasetToFile({
+        dataset,
+        format,
+        userId: ctx.adminUser.id,
+        authorName: ctx.adminUser.nama,
+        sessionId: ctx.sessionId || null,
+        customTitle: typeof rawArgs.title === "string" ? rawArgs.title : undefined,
+        filename: typeof rawArgs.filename === "string" ? rawArgs.filename : undefined,
+        statusFilter:
+          typeof rawArgs.status_filter === "string" ? rawArgs.status_filter : undefined,
+        search: typeof rawArgs.search === "string" ? rawArgs.search : undefined,
+        limit: rawArgs.limit !== undefined ? Number(rawArgs.limit) : undefined,
+      });
+
+      ctx.generatedFiles.push(exported.file);
+      recordActivity({
+        nama_lengkap: ctx.adminUser.nama,
+        email: ctx.adminUser.email,
+        ip_address: ctx.clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Export Data (${dataset}): ${exported.file.filename}`,
+        detail: `${exported.rowCount} baris, ${exported.sheetCount} sheet, ${exported.file.sizeBytes} bytes`,
+        user_agent: ctx.userAgent,
+      }).catch(() => {});
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: { dataset, format, status_filter: rawArgs.status_filter, search: rawArgs.search },
+        status: "success",
+        summary: `Export selesai: ${exported.file.filename} (${exported.rowCount} baris)`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          status: "file_created",
+          dataset,
+          rowCount: exported.rowCount,
+          sheetCount: exported.sheetCount,
+          file: exported.file,
+          message: `Data live '${dataset}' (${exported.rowCount} baris) berhasil diekspor ke '${exported.file.filename}'. Tombol unduh sudah tersedia di bawah balasan chat.`,
         },
       };
     }

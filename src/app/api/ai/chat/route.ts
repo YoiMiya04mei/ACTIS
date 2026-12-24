@@ -196,6 +196,7 @@ export async function POST(request: NextRequest) {
 
         try {
           const result = await runActisAiChat({
+            sessionId,
             message,
             history: effectiveHistory,
             images: validatedImages,
@@ -220,6 +221,7 @@ export async function POST(request: NextRequest) {
             model: result.model,
             traces: result.traces,
             pendingApprovals: result.pendingApprovals,
+            generatedFiles: result.generatedFiles,
             tokensUsed: result.tokensUsed ?? null,
             geminiInteractionId:
               result.interactionId !== undefined ? result.interactionId : null,
@@ -291,6 +293,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await runActisAiChat({
+      sessionId,
       message,
       history: effectiveHistory,
       images: validatedImages,
@@ -308,6 +311,7 @@ export async function POST(request: NextRequest) {
       model: result.model,
       traces: result.traces,
       pendingApprovals: result.pendingApprovals,
+      generatedFiles: result.generatedFiles,
       tokensUsed: result.tokensUsed ?? null,
       geminiInteractionId:
         result.interactionId !== undefined ? result.interactionId : null,

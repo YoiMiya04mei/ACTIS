@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.75",
+      "date": "2026-12-24T14:07:27+07:00",
+      "title": "Generasi File DOCX, PPTX, XLSX, PDF, CSV & Export Data Live di ACTIS AI",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan mesin pembuat file biner asli di ACTIS AI Assistant untuk format Word (.docx), PowerPoint (.pptx), Excel (.xlsx), PDF (.pdf), CSV (.csv), Markdown (.md), Text (.txt), dan JSON (.json) menggunakan docx, exceljs, pptxgenjs, dan jspdf-autotable."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan 2 tool AI baru: create_document_file (dokumen/panduan/presentasi/tabel custom) dan export_actis_data (penarikan data live langsung dari PostgreSQL: POP Site, Enterprise, Antrean, ICMP Monitor, Backhaul Telkom, Perangkat Network, Inventory, Log Aktivitas, Users, dan Ringkasan Gabungan)."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan penyimpanan file AiGeneratedFile di PostgreSQL, endpoint unduhan terautentikasi khusus Administrator GET /api/ai/files/[id], serta kartu tombol Unduh File di dalam gelembung chat (persisten pada riwayat chat)."
+        },
+        {
+          "type": "security",
+          "text": "Pertahankan isolasi akses khusus Administrator dengan pengecekan kepemilikan file, sanitasi nama file anti path-traversal, pencegahan injeksi formula pada CSV, serta pengecualian field kredensial sensitif pada export perangkat/pengguna."
+        }
+      ]
+    },
+    {
       "version": "1.2.74",
       "date": "2026-12-23T16:59:39+07:00",
       "title": "Riwayat Chat Persisten & Lanjutkan Percakapan pada ACTIS AI Assistant",

@@ -23,6 +23,11 @@ import {
   Save,
   History,
   MessageSquare,
+  Download,
+  FileText,
+  FileSpreadsheet,
+  Presentation,
+  FileCode2,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { AiSettingsModal } from "@/components/ai/AiSettingsModal";
@@ -32,6 +37,7 @@ import type {
   SerializedAiChatMessage,
   SerializedAiChatSessionSummary,
 } from "@/lib/aiHistoryStore";
+import type { AiGeneratedFileMeta } from "@/lib/aiFileGenerator";
 import type {
   AiExecutionPolicy,
   AiProviderType,
@@ -87,8 +93,56 @@ interface ChatMessageItem {
   model?: string;
   traces?: AiToolTrace[];
   pendingApprovals?: AiPendingCommandAction[];
+  generatedFiles?: AiGeneratedFileMeta[];
   tokensUsed?: number | null;
   isError?: boolean;
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function getFileFormatBadge(format: string): {
+  label: string;
+  classes: string;
+  icon: "doc" | "sheet" | "ppt" | "code";
+} {
+  switch (format.toLowerCase()) {
+    case "docx":
+      return {
+        label: "WORD (.DOCX)",
+        classes: "bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300 border-blue-200 dark:border-blue-800",
+        icon: "doc",
+      };
+    case "xlsx":
+    case "csv":
+      return {
+        label: format.toLowerCase() === "xlsx" ? "EXCEL (.XLSX)" : "CSV (.CSV)",
+        classes: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
+        icon: "sheet",
+      };
+    case "pptx":
+      return {
+        label: "PPT (.PPTX)",
+        classes: "bg-orange-100 text-orange-800 dark:bg-orange-950/70 dark:text-orange-300 border-orange-200 dark:border-orange-800",
+        icon: "ppt",
+      };
+    case "pdf":
+      return {
+        label: "PDF (.PDF)",
+        classes: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+        icon: "doc",
+      };
+    default:
+      return {
+        label: format.toUpperCase(),
+        classes: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-700",
+        icon: "code",
+      };
+  }
 }
 
 function formatHttpHtmlError(status: number, rawText: string): string {
@@ -120,10 +174,10 @@ async function parseJsonSafe(res: Response): Promise<any> {
 
 const STARTER_PROMPTS = [
   "Cek daftar perangkat network saya & tes koneksi SSH yang siap dipakai",
-  "Tampilkan konfigurasi interface & IP aktif pada router MikroTik saya",
+  "Buatkan file Excel laporan ringkasan operasional ACTIS (POP Site, Enterprise, Monitoring, Backhaul, Inventory)",
+  "Buatkan dokumentasi & panduan penggunaan ACTIS dalam format Word (.docx)",
+  "Buatkan presentasi PowerPoint (.pptx) overview status jaringan & operasional ACTIS",
   "Tarik backup config terbaru dari perangkat network saya lalu cek apakah ada perubahan",
-  "Cek status operasional live ACTIS (POP Site, ICMP Monitor, Antrean Aktif)",
-  "Jelaskan semua fitur utama yang ada di web-app ACTIS",
 ];
 
 export default function ActisAiAssistantPage() {
@@ -308,6 +362,7 @@ export default function ActisAiAssistantPage() {
             model: m.model,
             traces: m.traces,
             pendingApprovals: m.pendingApprovals,
+            generatedFiles: m.generatedFiles,
             tokensUsed: m.tokensUsed ?? null,
             isError: m.isError,
           }))
@@ -401,7 +456,7 @@ export default function ActisAiAssistantPage() {
           actionId,
           approvalState,
         }),
-      }).catch(() => {});
+      }).catch(() => { });
     },
     [activeSessionId]
   );
@@ -473,8 +528,8 @@ export default function ActisAiAssistantPage() {
           nextPolicy === "allow_all_with_confirm_critical"
             ? "Mode Ubah Config Langsung aktif (perintah kritis tetap konfirmasi)."
             : nextPolicy === "read_only_only"
-            ? "Mode Read-Only aktif (hanya perintah baca/diagnostik)."
-            : "Mode Konfirmasi Config aktif (ubah config meminta persetujuan di chat).",
+              ? "Mode Read-Only aktif (hanya perintah baca/diagnostik)."
+              : "Mode Konfirmasi Config aktif (ubah config meminta persetujuan di chat).",
       });
       setTimeout(() => setPolicyNotice(null), 4000);
     } catch (err: unknown) {
@@ -749,6 +804,9 @@ export default function ActisAiAssistantPage() {
         model: data.model,
         traces: Array.isArray(data.traces) ? data.traces : [],
         pendingApprovals: nextApprovals,
+        generatedFiles: Array.isArray(data.generatedFiles)
+          ? data.generatedFiles
+          : [],
         tokensUsed: data.tokensUsed ?? null,
       };
       setMessages((prev) => [...prev, assistantMsg]);
@@ -952,13 +1010,12 @@ export default function ActisAiAssistantPage() {
           {aiSettings && (
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs">
               <ShieldAlert
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  aiSettings.executionPolicy === "allow_all_with_confirm_critical"
+                className={`w-3.5 h-3.5 shrink-0 ${aiSettings.executionPolicy === "allow_all_with_confirm_critical"
                     ? "text-emerald-600"
                     : aiSettings.executionPolicy === "read_only_only"
-                    ? "text-slate-500"
-                    : "text-amber-600"
-                }`}
+                      ? "text-slate-500"
+                      : "text-amber-600"
+                  }`}
               />
               <select
                 value={aiSettings.executionPolicy}
@@ -1029,11 +1086,10 @@ export default function ActisAiAssistantPage() {
       {/* Inline Policy Switch Notice */}
       {policyNotice && (
         <div
-          className={`px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
-            policyNotice.type === "success"
+          className={`px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${policyNotice.type === "success"
               ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
               : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
-          }`}
+            }`}
         >
           <span>{policyNotice.text}</span>
           <button
@@ -1139,11 +1195,10 @@ export default function ActisAiAssistantPage() {
               addImageFiles(e.dataTransfer.files);
             }
           }}
-          className={`relative flex-1 min-w-0 bg-white dark:bg-slate-900 border ${
-            isDraggingImages
+          className={`relative flex-1 min-w-0 bg-white dark:bg-slate-900 border ${isDraggingImages
               ? "border-indigo-500 ring-2 ring-indigo-500/30"
               : "border-slate-200/90 dark:border-slate-800"
-          } rounded-2xl shadow-sm flex flex-col overflow-hidden`}
+            } rounded-2xl shadow-sm flex flex-col overflow-hidden`}
           style={{ minHeight: "620px", maxHeight: "80vh" }}
         >
           {activeSessionId && activeSessionTitle && (
@@ -1195,7 +1250,7 @@ export default function ActisAiAssistantPage() {
                     Halo {currentUser?.nama || "Administrator"}, ada yang bisa saya bantu?
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Minta saya membaca, mengubah konfigurasi, mem-backup, atau mendiagnosa perangkat MikroTik/Huawei/Cisco/Juniper Anda langsung lewat obrolan ini (bisa juga upload / paste screenshot), memeriksa data live ACTIS, atau bertanya hal teknis umum.
+                    Minta saya membaca, mengubah konfigurasi, mem-backup perangkat MikroTik/Huawei/Cisco/Juniper lewat obrolan, membuat file <strong>Word (.docx)</strong>, <strong>PowerPoint (.pptx)</strong>, <strong>Excel (.xlsx)</strong>, <strong>PDF</strong>, &amp; <strong>CSV</strong> dari data live ACTIS maupun request custom, atau upload/paste screenshot untuk dianalisis.
                   </p>
                 </div>
 
@@ -1216,18 +1271,16 @@ export default function ActisAiAssistantPage() {
               messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex ${
-                    msg.role === "user" ? "justify-end" : "justify-start"
-                  }`}
+                  className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"
+                    }`}
                 >
                   <div
-                    className={`max-w-[92%] sm:max-w-[88%] rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs ${
-                      msg.role === "user"
+                    className={`max-w-[92%] sm:max-w-[88%] rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-2xs ${msg.role === "user"
                         ? "bg-indigo-600 text-white"
                         : msg.isError
-                        ? "bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200"
-                        : "bg-slate-50 dark:bg-slate-800/60 border border-slate-200/90 dark:border-slate-700/80 text-slate-800 dark:text-slate-100"
-                    }`}
+                          ? "bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200"
+                          : "bg-slate-50 dark:bg-slate-800/60 border border-slate-200/90 dark:border-slate-700/80 text-slate-800 dark:text-slate-100"
+                      }`}
                   >
                     {msg.role === "user" ? (
                       <div className="space-y-2">
@@ -1292,13 +1345,12 @@ export default function ActisAiAssistantPage() {
                                   >
                                     <div className="flex items-center gap-2 min-w-0">
                                       <span
-                                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                          tr.status === "success"
+                                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${tr.status === "success"
                                             ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300"
                                             : tr.status === "approval_required"
-                                            ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
-                                            : "bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
-                                        }`}
+                                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                                              : "bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300"
+                                          }`}
                                       >
                                         {tr.toolName}
                                       </span>
@@ -1340,6 +1392,61 @@ export default function ActisAiAssistantPage() {
                         {/* Markdown Reply */}
                         <AiMarkdownRenderer content={msg.content} />
 
+                        {/* Generated Downloadable Files */}
+                        {msg.generatedFiles && msg.generatedFiles.length > 0 && (
+                          <div className="space-y-2 pt-2">
+                            {msg.generatedFiles.map((file) => {
+                              const badge = getFileFormatBadge(file.format);
+                              return (
+                                <div
+                                  key={file.id}
+                                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xs"
+                                >
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <div
+                                      className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${badge.classes}`}
+                                    >
+                                      {badge.icon === "sheet" ? (
+                                        <FileSpreadsheet className="w-4 h-4" />
+                                      ) : badge.icon === "ppt" ? (
+                                        <Presentation className="w-4 h-4" />
+                                      ) : badge.icon === "code" ? (
+                                        <FileCode2 className="w-4 h-4" />
+                                      ) : (
+                                        <FileText className="w-4 h-4" />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate max-w-[260px] sm:max-w-md">
+                                          {file.filename}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${badge.classes}`}
+                                        >
+                                          {badge.label}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                        {formatFileSize(file.sizeBytes)}
+                                        {file.description ? ` • ${file.description}` : ""}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <a
+                                    href={file.downloadUrl}
+                                    download={file.filename}
+                                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs shrink-0 transition"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Unduh File</span>
+                                  </a>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {/* Pending Command / Device Write Approval Cards */}
                         {msg.pendingApprovals && msg.pendingApprovals.length > 0 && (
                           <div className="space-y-2.5 pt-2">
@@ -1356,13 +1463,12 @@ export default function ActisAiAssistantPage() {
                               return (
                                 <div
                                   key={act.id}
-                                  className={`rounded-xl border p-3 space-y-2.5 text-xs ${
-                                    act.riskLevel === "critical"
+                                  className={`rounded-xl border p-3 space-y-2.5 text-xs ${act.riskLevel === "critical"
                                       ? "bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800"
                                       : isDeviceAction
-                                      ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800"
-                                      : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800"
-                                  }`}
+                                        ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800"
+                                        : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800"
+                                    }`}
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
@@ -1370,29 +1476,27 @@ export default function ActisAiAssistantPage() {
                                         <Save className="w-4 h-4 shrink-0 text-indigo-600" />
                                       ) : (
                                         <ShieldAlert
-                                          className={`w-4 h-4 shrink-0 ${
-                                            act.riskLevel === "critical"
+                                          className={`w-4 h-4 shrink-0 ${act.riskLevel === "critical"
                                               ? "text-rose-600"
                                               : "text-amber-600"
-                                          }`}
+                                            }`}
                                         />
                                       )}
                                       <span>
                                         {act.actionType === "device_create"
                                           ? `Persetujuan Tambah Perangkat: ${act.deviceName}`
                                           : act.actionType === "device_update"
-                                          ? `Persetujuan Update Perangkat: ${act.deviceName}`
-                                          : `Persetujuan Eksekusi CLI: ${act.deviceName} (${act.host}:${act.port})`}
+                                            ? `Persetujuan Update Perangkat: ${act.deviceName}`
+                                            : `Persetujuan Eksekusi CLI: ${act.deviceName} (${act.host}:${act.port})`}
                                       </span>
                                     </div>
                                     <span
-                                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                        act.riskLevel === "critical"
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${act.riskLevel === "critical"
                                           ? "bg-rose-600 text-white"
                                           : isDeviceAction
-                                          ? "bg-indigo-600 text-white"
-                                          : "bg-amber-500 text-white"
-                                      }`}
+                                            ? "bg-indigo-600 text-white"
+                                            : "bg-amber-500 text-white"
+                                        }`}
                                     >
                                       {isDeviceAction ? act.actionType : act.riskLevel}
                                     </span>

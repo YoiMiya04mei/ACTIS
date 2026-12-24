@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
     "whatsapp-rust-bridge",
     "pino",
     "qrcode",
+    "docx",
+    "exceljs",
+    "pptxgenjs",
   ],
   experimental: {
     middlewareClientMaxBodySize: "150mb",
