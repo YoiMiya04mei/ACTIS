@@ -4,6 +4,7 @@ import {
   Document,
   Footer,
   HeadingLevel,
+  ImageRun,
   Packer,
   PageNumber,
   Paragraph,
@@ -29,6 +30,7 @@ export const SUPPORTED_AI_FILE_FORMATS = [
   "md",
   "txt",
   "json",
+  "png",
 ] as const;
 
 export type AiFileFormat = (typeof SUPPORTED_AI_FILE_FORMATS)[number];
@@ -40,12 +42,23 @@ export interface AiDocumentTable {
   rows: Array<Array<string | number | boolean | null | undefined>>;
 }
 
+export interface AiEmbeddedImageInput {
+  file_id?: string;
+  fileId?: string;
+  caption?: string;
+  base64?: string;
+  buffer?: Buffer;
+  width?: number;
+  height?: number;
+}
+
 export interface AiDocumentSection {
   heading?: string;
   paragraphs?: string[];
   bullets?: string[];
   code?: string;
   table?: AiDocumentTable;
+  images?: AiEmbeddedImageInput[];
 }
 
 export interface AiPresentationSlide {
@@ -53,6 +66,7 @@ export interface AiPresentationSlide {
   subtitle?: string;
   bullets?: string[];
   table?: AiDocumentTable;
+  images?: AiEmbeddedImageInput[];
   notes?: string;
 }
 
@@ -97,7 +111,118 @@ export const AI_FILE_MIME_TYPES: Record<AiFileFormat, string> = {
   md: "text/markdown; charset=utf-8",
   txt: "text/plain; charset=utf-8",
   json: "application/json; charset=utf-8",
+  png: "image/png",
 };
+
+function readPngHeaderDims(buf: Buffer): { width: number; height: number } {
+  if (
+    buf.length >= 24 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    if (w > 0 && h > 0) return { width: w, height: h };
+  }
+  return { width: 1440, height: 900 };
+}
+
+function fitDimensions(
+  srcW: number,
+  srcH: number,
+  maxW: number,
+  maxH: number
+): { width: number; height: number } {
+  const safeW = Math.max(1, srcW || 1440);
+  const safeH = Math.max(1, srcH || 900);
+  const scale = Math.min(maxW / safeW, maxH / safeH, 1);
+  return {
+    width: Math.max(1, Math.round(safeW * scale * 100) / 100),
+    height: Math.max(1, Math.round(safeH * scale * 100) / 100),
+  };
+}
+
+/** Resolves image file_id references from PostgreSQL AiGeneratedFile or inline base64 buffers. */
+export async function resolveEmbeddedImagesForSpec(
+  spec: AiGeneratedFileSpec
+): Promise<AiGeneratedFileSpec> {
+  const allIds = new Set<string>();
+  for (const sec of spec.sections || []) {
+    for (const img of sec.images || []) {
+      const id = (img.fileId || img.file_id || "").trim();
+      if (id && !img.buffer && !img.base64) allIds.add(id);
+    }
+  }
+  for (const sl of spec.slides || []) {
+    for (const img of sl.images || []) {
+      const id = (img.fileId || img.file_id || "").trim();
+      if (id && !img.buffer && !img.base64) allIds.add(id);
+    }
+  }
+
+  const dbMap = new Map<string, { buffer: Buffer; caption?: string }>();
+  if (allIds.size > 0) {
+    const rows = await prisma.aiGeneratedFile.findMany({
+      where: { id: { in: [...allIds] }, format: "png" },
+      select: { id: true, content_bytes: true, description: true },
+    });
+    for (const row of rows) {
+      dbMap.set(row.id, {
+        buffer: Buffer.from(row.content_bytes),
+        caption: row.description || undefined,
+      });
+    }
+  }
+
+  const hydrate = (imgs?: AiEmbeddedImageInput[]): AiEmbeddedImageInput[] | undefined => {
+    if (!Array.isArray(imgs) || imgs.length === 0) return undefined;
+    const out: AiEmbeddedImageInput[] = [];
+    for (const img of imgs) {
+      const id = (img.fileId || img.file_id || "").trim();
+      let buf: Buffer | undefined = img.buffer;
+      let fallbackCap: string | undefined;
+      if (!buf && img.base64) {
+        const clean = img.base64.replace(/^data:image\/[^;]+;base64,/i, "");
+        try {
+          buf = Buffer.from(clean, "base64");
+        } catch {
+          buf = undefined;
+        }
+      }
+      if (!buf && id && dbMap.has(id)) {
+        const found = dbMap.get(id)!;
+        buf = found.buffer;
+        fallbackCap = found.caption;
+      }
+      if (buf && buf.length >= 24) {
+        const dims = readPngHeaderDims(buf);
+        out.push({
+          ...img,
+          fileId: id || undefined,
+          buffer: buf,
+          width: dims.width,
+          height: dims.height,
+          caption: img.caption || fallbackCap,
+        });
+      }
+    }
+    return out.length > 0 ? out : undefined;
+  };
+
+  return {
+    ...spec,
+    sections: spec.sections?.map((sec) => ({
+      ...sec,
+      images: hydrate(sec.images),
+    })),
+    slides: spec.slides?.map((sl) => ({
+      ...sl,
+      images: hydrate(sl.images),
+    })),
+  };
+}
 
 export function normalizeAiFileFormat(raw: unknown): AiFileFormat {
   const clean = String(raw || "")
@@ -610,6 +735,50 @@ async function generateDocxBuffer(spec: AiGeneratedFileSpec): Promise<Buffer> {
       );
       children.push(new Paragraph({ spacing: { after: 120 }, text: "" }));
     }
+
+    for (const img of sec.images || []) {
+      const imgBuf = img.buffer
+        ? img.buffer
+        : img.base64
+        ? Buffer.from(img.base64.replace(/^data:image\/[^;]+;base64,/i, ""), "base64")
+        : null;
+      if (!imgBuf || imgBuf.length < 24) continue;
+      const dims = readPngHeaderDims(imgBuf);
+      const fit = fitDimensions(dims.width, dims.height, 610, 390);
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 120, after: 40 },
+          children: [
+            new ImageRun({
+              data: imgBuf,
+              transformation: {
+                width: Math.round(fit.width),
+                height: Math.round(fit.height),
+              },
+              type: "png",
+            }),
+          ],
+        })
+      );
+      if (img.caption) {
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 140 },
+            children: [
+              new TextRun({
+                text: `Gambar: ${img.caption}`,
+                italics: true,
+                size: 17,
+                color: "475569",
+                font: "Calibri",
+              }),
+            ],
+          })
+        );
+      }
+    }
   }
 
   const doc = new Document({
@@ -892,25 +1061,68 @@ async function generatePptxBuffer(spec: AiGeneratedFileSpec): Promise<Buffer> {
     }
 
     const hasTable = Boolean(s.table && s.table.headers?.length > 0);
+    const validImages = (s.images || []).filter(
+      (im) => (im.buffer && im.buffer.length >= 24) || Boolean(im.base64)
+    );
+    const hasImage = validImages.length > 0;
+    const bulletsWidth = hasImage && !hasTable ? 4.9 : 11.8;
+
     if (s.bullets && s.bullets.length > 0) {
-      const bulletHeight = hasTable ? 2.15 : 5.2;
+      const bulletHeight = hasTable ? 1.8 : hasImage ? 5.1 : 5.2;
       slide.addText(
         s.bullets.slice(0, 12).map((b) => ({
           text: b.replace(/\*\*/g, ""),
           options: { bullet: { indent: 18 }, breakLine: true, paraSpaceAfter: 8 },
         })),
         {
-          x: 0.75,
+          x: 0.65,
           y: cursorY,
-          w: 11.8,
+          w: bulletsWidth,
           h: bulletHeight,
-          fontSize: hasTable ? 13 : 16,
+          fontSize: hasTable ? 12.5 : hasImage ? 14 : 16,
           color: "1E293B",
           valign: "top",
           fontFace: "Calibri",
         }
       );
-      cursorY += bulletHeight + 0.2;
+      if (!hasImage || hasTable) {
+        cursorY += bulletHeight + 0.15;
+      }
+    }
+
+    if (hasImage) {
+      const firstImg = validImages[0];
+      const imgBuf = firstImg.buffer
+        ? firstImg.buffer
+        : Buffer.from(
+            String(firstImg.base64 || "").replace(/^data:image\/[^;]+;base64,/i, ""),
+            "base64"
+          );
+      const imgBoxX = hasTable ? 0.65 : s.bullets?.length ? 5.8 : 1.05;
+      const imgBoxY = hasTable ? Math.min(cursorY, 4.1) : cursorY;
+      const imgBoxW = hasTable ? 12.0 : s.bullets?.length ? 6.9 : 11.2;
+      const imgBoxH = hasTable ? 2.5 : 5.25;
+      slide.addImage({
+        data: `image/png;base64,${imgBuf.toString("base64")}`,
+        x: imgBoxX,
+        y: imgBoxY,
+        w: imgBoxW,
+        h: imgBoxH,
+        sizing: { type: "contain", w: imgBoxW, h: imgBoxH },
+      });
+      if (firstImg.caption) {
+        slide.addText(firstImg.caption, {
+          x: imgBoxX,
+          y: Math.min(6.65, imgBoxY + imgBoxH + 0.04),
+          w: imgBoxW,
+          h: 0.3,
+          fontSize: 9.5,
+          italic: true,
+          color: "475569",
+          align: "center",
+          fontFace: "Calibri",
+        });
+      }
     }
 
     if (hasTable && s.table) {
@@ -1109,6 +1321,40 @@ function generatePdfBuffer(spec: AiGeneratedFileSpec): Buffer {
       });
       y = ((doc as any).lastAutoTable?.finalY || y + 12) + 6;
     }
+
+    for (const img of sec.images || []) {
+      const imgBuf = img.buffer
+        ? img.buffer
+        : img.base64
+        ? Buffer.from(img.base64.replace(/^data:image\/[^;]+;base64,/i, ""), "base64")
+        : null;
+      if (!imgBuf || imgBuf.length < 24) continue;
+      const dims = readPngHeaderDims(imgBuf);
+      const fit = fitDimensions(dims.width, dims.height, contentWidth, 118);
+      const needed = fit.height + (img.caption ? 10 : 5);
+      ensureSpace(needed);
+      const imgX = margin + (contentWidth - fit.width) / 2;
+      doc.setDrawColor(203, 213, 225);
+      doc.rect(imgX - 0.5, y - 0.5, fit.width + 1, fit.height + 1);
+      doc.addImage(
+        `data:image/png;base64,${imgBuf.toString("base64")}`,
+        "PNG",
+        imgX,
+        y,
+        fit.width,
+        fit.height,
+        undefined,
+        "FAST"
+      );
+      y += fit.height + 3.5;
+      if (img.caption) {
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(`Gambar: ${img.caption}`, pageWidth / 2, y, { align: "center" });
+        y += 5;
+      }
+    }
   }
 
   // Page numbering footer
@@ -1166,6 +1412,12 @@ function generateMarkdownBuffer(spec: AiGeneratedFileSpec): Buffer {
           parts.push(
             `| ${sec.table.headers.map((_h, idx) => cellToDisplayString(r?.[idx]).replace(/\|/g, "\\|")).join(" | ")} |`
           );
+        }
+      }
+      for (const img of sec.images || []) {
+        const fid = img.fileId || img.file_id;
+        if (fid) {
+          parts.push(`\n![${img.caption || "Screenshot ACTIS"}](/api/ai/files/${fid}?inline=1)`);
         }
       }
     }
@@ -1269,8 +1521,9 @@ export async function saveAiGeneratedFile(params: {
   sessionId?: string | null;
   spec: AiGeneratedFileSpec;
 }): Promise<AiGeneratedFileMeta> {
+  const hydratedSpec = await resolveEmbeddedImagesForSpec(params.spec);
   const { buffer, filename, format, mimeType } = await generateAiDocumentBuffer(
-    params.spec
+    hydratedSpec
   );
 
   const created = await prisma.aiGeneratedFile.create({

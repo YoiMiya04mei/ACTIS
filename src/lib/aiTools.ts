@@ -100,6 +100,7 @@ export interface AiPendingCommandAction {
 
 export interface AiToolExecutionContext {
   sessionId?: string | null;
+  sessionCookie?: string | null;
   adminUser: {
     id: string;
     nama: string;
@@ -361,6 +362,22 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
                   },
                 },
               },
+              images: {
+                type: "array",
+                description:
+                  "Opsional daftar screenshot PNG asli (ambil terlebih dahulu dengan capture_webapp_screenshot) untuk disematkan langsung ke Word/PDF.",
+                items: {
+                  type: "object",
+                  properties: {
+                    file_id: {
+                      type: "string",
+                      description: "ID file screenshot PNG dari hasil tool capture_webapp_screenshot.",
+                    },
+                    caption: { type: "string", description: "Keterangan gambar di bawah screenshot." },
+                  },
+                  required: ["file_id"],
+                },
+              },
             },
           },
         },
@@ -382,6 +399,18 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
                     type: "array",
                     items: { type: "array", items: { type: "string" } },
                   },
+                },
+              },
+              images: {
+                type: "array",
+                description: "Opsional screenshot PNG asli dari capture_webapp_screenshot untuk disematkan ke slide PowerPoint.",
+                items: {
+                  type: "object",
+                  properties: {
+                    file_id: { type: "string" },
+                    caption: { type: "string" },
+                  },
+                  required: ["file_id"],
                 },
               },
             },
@@ -445,6 +474,37 @@ export const ACTIS_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
         },
       },
       required: ["dataset", "format"],
+    },
+  },
+  {
+    name: "capture_webapp_screenshot",
+    description:
+      "Mengambil screenshot PNG asli (live render headless browser 1440x900) dari halaman internal web-app ACTIS yang sedang login (misal /dashboard, /queue, /pop-sites, /enterprise, /ipam, /vlan, /monitoring, /backhaul-telkom, /dcim/racks, /dcim/otbs, /inventory/dashboard, /inventory/items, /tools/mikrotik, /tools/documents, /tools/documents/history, /backups, /tacacs, /settings/users, /settings/access-levels, /ai-assistant, /login). Screenshot otomatis tampil langsung di obrolan live chat dan mengembalikan `file_id` yang bisa langsung disematkan ke file Word (.docx), PowerPoint (.pptx), PDF (.pdf), atau Markdown (.md) via tool `create_document_file`.",
+    parameters: {
+      type: "object",
+      properties: {
+        route: {
+          type: "string",
+          description: "Path relatif halaman internal ACTIS (diawali '/'), contoh: /dashboard atau /pop-sites.",
+        },
+        caption: {
+          type: "string",
+          description: "Judul / keterangan gambar untuk ditampilkan di chat & dokumen.",
+        },
+        filename: {
+          type: "string",
+          description: "Nama file PNG opsional (tanpa ekstensi).",
+        },
+        full_page: {
+          type: "boolean",
+          description: "true untuk menangkap seluruh halaman ke bawah; false (default) untuk area layar 1440x900 yang tajam.",
+        },
+        wait_ms: {
+          type: "number",
+          description: "Waktu tunggu render data klien ms (default 2200, maks 4500).",
+        },
+      },
+      required: ["route"],
     },
   },
 ];
@@ -515,6 +575,8 @@ export async function executeActisAiTool(
         ? `Membuat file .${shortFormatLabel(rawArgs.format)} (${rawArgs.title || "dokumen"})...`
         : toolName === "export_actis_data"
         ? `Mengekspor data live '${rawArgs.dataset || "summary"}' ke .${shortFormatLabel(rawArgs.format || "xlsx")}...`
+        : toolName === "capture_webapp_screenshot"
+        ? `Mengambil screenshot live halaman ${rawArgs.route || "/dashboard"}...`
         : "Mengambil ringkasan operasional ACTIS...",
   });
 
@@ -1402,6 +1464,58 @@ export async function executeActisAiTool(
           sheetCount: exported.sheetCount,
           file: exported.file,
           message: `Data live '${dataset}' (${exported.rowCount} baris) berhasil diekspor ke '${exported.file.filename}'. Tombol unduh sudah tersedia di bawah balasan chat.`,
+        },
+      };
+    }
+
+    if (toolName === "capture_webapp_screenshot") {
+      const route = String(rawArgs.route || "").trim();
+      const { captureAndSaveActisScreenshot } = await import(
+        "@/lib/aiScreenshotService"
+      );
+      const captured = await captureAndSaveActisScreenshot({
+        userId: ctx.adminUser.id,
+        sessionId: ctx.sessionId || null,
+        route,
+        sessionCookie: ctx.sessionCookie,
+        caption: typeof rawArgs.caption === "string" ? rawArgs.caption : undefined,
+        filename: typeof rawArgs.filename === "string" ? rawArgs.filename : undefined,
+        fullPage: rawArgs.full_page === true,
+        waitMs: rawArgs.wait_ms !== undefined ? Number(rawArgs.wait_ms) : undefined,
+      });
+
+      ctx.generatedFiles.push(captured.file);
+      recordActivity({
+        nama_lengkap: ctx.adminUser.nama,
+        email: ctx.adminUser.email,
+        ip_address: ctx.clientIp,
+        tipe: "AI_NETWORK_EXEC",
+        aktifitas: `AI Screenshot Halaman: ${captured.route}`,
+        detail: `${captured.file.filename} (${captured.width}x${captured.height}px, ${captured.file.sizeBytes} bytes)`,
+        user_agent: ctx.userAgent,
+      }).catch(() => {});
+
+      pushTrace({
+        id: traceId,
+        toolName,
+        args: { route: captured.route, full_page: rawArgs.full_page === true },
+        status: "success",
+        summary: `Screenshot ${captured.route} siap (${captured.width}x${captured.height}px)`,
+        durationMs: Date.now() - startedAt,
+      });
+
+      return {
+        ok: true,
+        data: {
+          status: "screenshot_captured",
+          file_id: captured.file.id,
+          filename: captured.file.filename,
+          route: captured.route,
+          caption: captured.caption,
+          width: captured.width,
+          height: captured.height,
+          downloadUrl: captured.file.downloadUrl,
+          message: `Screenshot live '${captured.route}' berhasil diambil dan sudah ditampilkan di chat. Untuk menyematkannya ke file Word/PPT/PDF, kirim \`images: [{ file_id: "${captured.file.id}", caption: "${captured.caption}" }]\` pada sections[] atau slides[] di tool create_document_file.`,
         },
       };
     }

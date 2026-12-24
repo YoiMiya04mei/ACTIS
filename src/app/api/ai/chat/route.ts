@@ -116,6 +116,7 @@ export async function POST(request: NextRequest) {
 
   const clientIp = getRequestClientIp(request);
   const userAgent = parseUserAgent(request.headers.get("user-agent"));
+  const sessionCookie = request.cookies.get("actis_session")?.value || null;
   const wantsStream = body.stream === true;
 
   // Ensure persistent chat session and fetch authoritative history before saving new user message
@@ -197,6 +198,7 @@ export async function POST(request: NextRequest) {
         try {
           const result = await runActisAiChat({
             sessionId,
+            sessionCookie,
             message,
             history: effectiveHistory,
             images: validatedImages,
@@ -294,6 +296,7 @@ export async function POST(request: NextRequest) {
   try {
     const result = await runActisAiChat({
       sessionId,
+      sessionCookie,
       message,
       history: effectiveHistory,
       images: validatedImages,

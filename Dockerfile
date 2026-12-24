@@ -90,6 +90,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 ENV DATABASE_URL="file:/app/prisma/dev.db"
+ENV CHROME_BIN=/usr/bin/chromium-browser
+
+# Install Chromium headless & font untuk fitur screenshot live web-app pada ACTIS AI Assistant
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont font-noto
 
 # Buat grup dan user non-root untuk keamanan server
 RUN addgroup --system --gid 1001 nodejs

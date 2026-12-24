@@ -136,6 +136,12 @@ function getFileFormatBadge(format: string): {
         classes: "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-200 dark:border-rose-800",
         icon: "doc",
       };
+    case "png":
+      return {
+        label: "SCREENSHOT (.PNG)",
+        classes: "bg-violet-100 text-violet-800 dark:bg-violet-950/70 dark:text-violet-300 border-violet-200 dark:border-violet-800",
+        icon: "code",
+      };
     default:
       return {
         label: format.toUpperCase(),
@@ -1500,11 +1506,72 @@ export default function ActisAiAssistantPage() {
                         {/* Markdown Reply */}
                         <AiMarkdownRenderer content={msg.content} />
 
-                        {/* Generated Downloadable Files */}
+                        {/* Generated Downloadable Files & Inline Live Screenshots */}
                         {msg.generatedFiles && msg.generatedFiles.length > 0 && (
-                          <div className="space-y-2 pt-2">
+                          <div className="space-y-2.5 pt-2">
                             {msg.generatedFiles.map((file) => {
                               const badge = getFileFormatBadge(file.format);
+                              const isImage =
+                                file.format.toLowerCase() === "png" ||
+                                file.mimeType?.startsWith("image/");
+
+                              if (isImage) {
+                                const inlineUrl = `${file.downloadUrl}?inline=1`;
+                                return (
+                                  <div
+                                    key={file.id}
+                                    className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xs"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          id: file.id,
+                                          name: file.filename,
+                                          mimeType: file.mimeType || "image/png",
+                                          dataUrl: inlineUrl,
+                                          sizeBytes: file.sizeBytes,
+                                        })
+                                      }
+                                      className="block w-full bg-slate-100 dark:bg-slate-950 hover:opacity-95 transition cursor-pointer overflow-hidden"
+                                      title={`Perbesar ${file.filename}`}
+                                    >
+                                      <img
+                                        src={inlineUrl}
+                                        alt={file.description || file.filename}
+                                        className="w-full max-h-80 object-contain"
+                                      />
+                                    </button>
+                                    <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                      <div className="min-w-0 space-y-0.5">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate max-w-[260px] sm:max-w-md">
+                                            {file.filename}
+                                          </span>
+                                          <span
+                                            className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${badge.classes}`}
+                                          >
+                                            {badge.label}
+                                          </span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                          {formatFileSize(file.sizeBytes)}
+                                          {file.description ? ` • ${file.description}` : ""}
+                                        </div>
+                                      </div>
+                                      <a
+                                        href={file.downloadUrl}
+                                        download={file.filename}
+                                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold shadow-xs shrink-0 transition"
+                                      >
+                                        <Download className="w-3.5 h-3.5" />
+                                        <span>Unduh PNG</span>
+                                      </a>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
                               return (
                                 <div
                                   key={file.id}

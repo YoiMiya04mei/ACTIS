@@ -429,6 +429,7 @@ async function runAnthropicTurn(params: {
 
 export async function runActisAiChat(params: {
   sessionId?: string | null;
+  sessionCookie?: string | null;
   message: string;
   history: AiChatHistoryMessage[];
   images?: ValidatedAiImage[];
@@ -471,6 +472,7 @@ export async function runActisAiChat(params: {
   const images = Array.isArray(params.images) ? params.images : [];
   const ctx: AiToolExecutionContext = {
     sessionId: params.sessionId || null,
+    sessionCookie: params.sessionCookie || null,
     adminUser: params.adminUser,
     clientIp: params.clientIp,
     userAgent: params.userAgent,

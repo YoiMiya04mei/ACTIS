@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.78",
+      "date": "2026-12-24T16:30:34+07:00",
+      "title": "Screenshot Live Web-App & Embed Gambar Asli ke Chat, DOCX, PPTX, PDF",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambahkan mesin screenshot headless Chromium berbasis CDP WebSocket bawaan Node 22 (zero extra npm dependency) beserta instalasi chromium + font pada Dockerfile runner dan tool AI capture_webapp_screenshot (khusus rute internal ACTIS dengan cookie sesi admin aktif)."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan dukungan embed gambar PNG asli pada mesin pembuat file aiFileGenerator.ts untuk Word (.docx via ImageRun), PowerPoint (.pptx via slide.addImage), PDF (.pdf via doc.addImage), dan Markdown (.md), sehingga AI bisa menyisipkan screenshot asli langsung ke modul panduan/presentasi."
+        },
+        {
+          "type": "feat",
+          "text": "Tampilkan hasil screenshot PNG secara inline di gelembung live chat ACTIS AI (bisa diperbesar di lightbox & diunduh) dan tambahkan dukungan ?inline=1 pada endpoint /api/ai/files/[id] khusus tipe gambar dengan header nosniff."
+        },
+        {
+          "type": "security",
+          "text": "Pertahankan validasi ketat path relatif internal ACTIS (blokir URL eksternal, traversal .., dan endpoint /api/) agar fitur screenshot bebas risiko SSRF."
+        }
+      ]
+    },
+    {
       "version": "1.2.77",
       "date": "2026-12-24T14:59:21+07:00",
       "title": "Sinkronisasi Terpusat Riwayat Chat, File & API Key AI Lintas Akun/Browser",

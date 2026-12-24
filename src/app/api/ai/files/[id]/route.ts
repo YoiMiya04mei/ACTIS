@@ -34,12 +34,15 @@ export async function GET(
 
     const safeAsciiName = record.filename.replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
     const body = Buffer.from(record.content_bytes);
+    const wantsInline =
+      request.nextUrl.searchParams.get("inline") === "1" &&
+      record.mime_type.startsWith("image/");
 
     return new Response(body, {
       status: 200,
       headers: {
         "Content-Type": record.mime_type,
-        "Content-Disposition": `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(record.filename)}`,
+        "Content-Disposition": `${wantsInline ? "inline" : "attachment"}; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(record.filename)}`,
         "Content-Length": String(body.length),
         "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
         "X-Content-Type-Options": "nosniff",
