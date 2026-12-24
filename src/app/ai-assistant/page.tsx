@@ -227,8 +227,18 @@ export default function ActisAiAssistantPage() {
     Record<string, AiPendingDevicePayload & { password?: string }>
   >({});
   const fileInputRef = useRef<HTMLInputElement>(null);
-
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const activeSessionUpdatedAtRef = useRef<string | null>(null);
+  const activeSessionMsgCountRef = useRef<number>(0);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const historySearchRef = useRef<string>("");
+  const sendingChatRef = useRef<boolean>(false);
+  const loadingSessionDetailRef = useRef<boolean>(false);
+
+  activeSessionIdRef.current = activeSessionId;
+  historySearchRef.current = historySearch;
+  sendingChatRef.current = sendingChat;
+  loadingSessionDetailRef.current = loadingSessionDetail;
 
   const sshDevices = useMemo(
     () => devices.filter((d) => d.protocol === "ssh"),
@@ -286,9 +296,9 @@ export default function ActisAiAssistantPage() {
   }, []);
 
   const fetchSessions = useCallback(
-    async (query = "") => {
-      if (!isAdmin) return;
-      setLoadingSessions(true);
+    async (query = "", opts?: { silent?: boolean }) => {
+      if (!isAdmin) return null;
+      if (!opts?.silent) setLoadingSessions(true);
       try {
         const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
         const res = await fetch(`/api/ai/sessions${qs}`, { cache: "no-store" });
@@ -296,26 +306,40 @@ export default function ActisAiAssistantPage() {
           const json = await parseJsonSafe(res);
           if (json?.success && Array.isArray(json.sessions)) {
             setSessions(json.sessions);
+            return json.sessions as SerializedAiChatSessionSummary[];
           }
         }
       } catch {
         // ignore transient history errors
       } finally {
-        setLoadingSessions(false);
+        if (!opts?.silent) setLoadingSessions(false);
       }
+      return null;
     },
     [isAdmin]
   );
 
   const openSession = useCallback(
-    async (sessionId: string) => {
+    async (sessionId: string, opts?: { silent?: boolean }) => {
       if (!isAdmin || !sessionId) return;
-      setLoadingSessionDetail(true);
-      setIsMobileHistoryOpen(false);
+      if (!opts?.silent) {
+        setLoadingSessionDetail(true);
+        setIsMobileHistoryOpen(false);
+      }
       try {
         const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
           cache: "no-store",
         });
+        if (res.status === 404 && opts?.silent) {
+          // Deleted from another account/tab
+          setActiveSessionId(null);
+          setActiveSessionTitle(null);
+          activeSessionUpdatedAtRef.current = null;
+          activeSessionMsgCountRef.current = 0;
+          setMessages([]);
+          syncSessionUrl(null);
+          return;
+        }
         const json = await parseJsonSafe(res);
         if (!res.ok || !json?.success) {
           throw new Error(json?.error || "Gagal membuka riwayat chat.");
@@ -362,6 +386,8 @@ export default function ActisAiAssistantPage() {
 
         setActiveSessionId(loadedSession.id);
         setActiveSessionTitle(loadedSession.title);
+        activeSessionUpdatedAtRef.current = loadedSession.updatedAt;
+        activeSessionMsgCountRef.current = loadedSession.messageCount;
         setGeminiInteractionId(loadedSession.geminiInteractionId || null);
         setMessages(
           loadedMessages.map((m) => ({
@@ -380,22 +406,85 @@ export default function ActisAiAssistantPage() {
           }))
         );
         setApprovalStates(mergedApprovalStates);
-        setApprovalCmdDrafts(nextCmdDrafts);
-        setApprovalDeviceDrafts(nextDeviceDrafts);
-        setExpandedTraces({});
+        setApprovalCmdDrafts((prev) => (opts?.silent ? { ...nextCmdDrafts, ...prev } : nextCmdDrafts));
+        setApprovalDeviceDrafts((prev) => (opts?.silent ? { ...nextDeviceDrafts, ...prev } : nextDeviceDrafts));
+        if (!opts?.silent) setExpandedTraces({});
         syncSessionUrl(loadedSession.id);
       } catch (err) {
-        setPolicyNotice({
-          type: "error",
-          text:
-            err instanceof Error ? err.message : "Gagal memuat riwayat chat.",
-        });
+        if (!opts?.silent) {
+          setPolicyNotice({
+            type: "error",
+            text:
+              err instanceof Error ? err.message : "Gagal memuat riwayat chat.",
+          });
+        }
       } finally {
-        setLoadingSessionDetail(false);
+        if (!opts?.silent) setLoadingSessionDetail(false);
       }
     },
     [isAdmin, syncSessionUrl]
   );
+
+  // Centralized cross-account & cross-browser sync (polling + focus/visibility)
+  const syncCentralizedState = useCallback(async () => {
+    if (!isAdmin || sendingChatRef.current || loadingSessionDetailRef.current) return;
+    try {
+      const [settingsRes, latestSessions] = await Promise.all([
+        fetch("/api/ai/settings", { cache: "no-store" }),
+        fetchSessions(historySearchRef.current, { silent: true }),
+      ]);
+
+      if (settingsRes.ok) {
+        const sJson = await parseJsonSafe(settingsRes);
+        if (sJson?.success && sJson.settings) {
+          setAiSettings(sJson.settings);
+          setAiPresets(sJson.presets || null);
+          setSettingsLoadError(null);
+        }
+      }
+
+      const currentSid = activeSessionIdRef.current;
+      if (currentSid && latestSessions && !sendingChatRef.current) {
+        const matched = latestSessions.find((s) => s.id === currentSid);
+        if (matched) {
+          if (
+            matched.updatedAt !== activeSessionUpdatedAtRef.current ||
+            matched.messageCount !== activeSessionMsgCountRef.current
+          ) {
+            await openSession(currentSid, { silent: true });
+          }
+        } else if (!historySearchRef.current.trim()) {
+          // Active chat was deleted from another browser/admin account
+          setActiveSessionId(null);
+          setActiveSessionTitle(null);
+          activeSessionUpdatedAtRef.current = null;
+          activeSessionMsgCountRef.current = 0;
+          setMessages([]);
+          setGeminiInteractionId(null);
+          syncSessionUrl(null);
+        }
+      }
+    } catch {
+      // silent retry on next interval/focus
+    }
+  }, [isAdmin, fetchSessions, openSession, syncSessionUrl]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        syncCentralizedState();
+      }
+    };
+    const interval = setInterval(onFocusOrVisible, 15000);
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [isAdmin, syncCentralizedState]);
 
   const handleRenameSession = useCallback(
     async (sessionId: string, nextTitle: string) => {
@@ -822,7 +911,12 @@ export default function ActisAiAssistantPage() {
         tokensUsed: data.tokensUsed ?? null,
       };
       setMessages((prev) => [...prev, assistantMsg]);
-      fetchSessions(historySearch);
+      const refreshed = await fetchSessions(historySearch, { silent: true });
+      const matchedAfter = refreshed?.find((s) => s.id === resolvedSessionId);
+      if (matchedAfter) {
+        activeSessionUpdatedAtRef.current = matchedAfter.updatedAt;
+        activeSessionMsgCountRef.current = matchedAfter.messageCount;
+      }
     } catch (err: unknown) {
       const errText =
         err instanceof Error
@@ -943,6 +1037,8 @@ export default function ActisAiAssistantPage() {
   const handleResetChat = () => {
     setActiveSessionId(null);
     setActiveSessionTitle(null);
+    activeSessionUpdatedAtRef.current = null;
+    activeSessionMsgCountRef.current = 0;
     setMessages([]);
     setGeminiInteractionId(null);
     setApprovalStates({});

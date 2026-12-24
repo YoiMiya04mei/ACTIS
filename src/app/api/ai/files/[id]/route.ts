@@ -14,8 +14,9 @@ export async function GET(
 
   try {
     const { id } = await context.params;
-    const record = await prisma.aiGeneratedFile.findFirst({
-      where: { id, user_id: auth.user.id },
+    // Centralized Administrator workspace: any authenticated Admin can download shared AI files
+    const record = await prisma.aiGeneratedFile.findUnique({
+      where: { id },
       select: {
         filename: true,
         mime_type: true,
@@ -26,7 +27,7 @@ export async function GET(
 
     if (!record) {
       return NextResponse.json(
-        { success: false, error: "File tidak ditemukan atau bukan milik akun Anda." },
+        { success: false, error: "File tidak ditemukan." },
         { status: 404, headers: { "Cache-Control": "no-store" } }
       );
     }

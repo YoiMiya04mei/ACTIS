@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.77",
+      "date": "2026-12-24T14:59:21+07:00",
+      "title": "Sinkronisasi Terpusat Riwayat Chat, File & API Key AI Lintas Akun/Browser",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Pusatkan seluruh riwayat chat AI, file hasil generasi (.docx/.pptx/.xlsx/.pdf/.csv/dll.), dan status kartu konfirmasi untuk semua akun Administrator sehingga bisa dilihat, dilanjutkan, diunduh, dan diperbarui lintas akun maupun browser (akses tetap eksklusif Administrator)."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan sinkronisasi otomatis real-time (polling 15 detik saat tab aktif + refresh otomatis saat fokus/kembali ke tab) pada daftar riwayat chat, percakapan yang sedang dibuka, dan konfigurasi API key/model/kebijakan eksekusi AI."
+        },
+        {
+          "type": "improve",
+          "text": "Tampilkan label Terpusat beserta nama pembuat chat pada sidebar riwayat dan info pengubah terakhir pada modal Pengaturan AI; cegah polling latar belakang menghapus input API key yang sedang diketik."
+        }
+      ]
+    },
+    {
       "version": "1.2.76",
       "date": "2026-12-24T14:32:05+07:00",
       "title": "Fix Error Koneksi Semua API Key AI (MODULE_NOT_FOUND Standalone module-sync)",

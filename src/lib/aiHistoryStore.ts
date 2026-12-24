@@ -17,6 +17,8 @@ export interface StoredAiImageItem {
 
 export interface SerializedAiChatSessionSummary {
   id: string;
+  userId?: string | null;
+  userName?: string | null;
   title: string;
   provider: string | null;
   model: string | null;
@@ -103,29 +105,29 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 export async function listAiChatSessions(
-  userId: string,
+  _userIdOrUndefined?: string,
   search?: string,
   limit = 60
 ): Promise<SerializedAiChatSessionSummary[]> {
   const q = String(search || "").trim();
   const rows = await prisma.aiChatSession.findMany({
-    where: {
-      user_id: userId,
-      ...(q
-        ? {
-            OR: [
-              { title: { contains: q, mode: "insensitive" } },
-              { last_message_preview: { contains: q, mode: "insensitive" } },
-            ],
-          }
-        : {}),
-    },
+    where: q
+      ? {
+          OR: [
+            { title: { contains: q, mode: "insensitive" } },
+            { last_message_preview: { contains: q, mode: "insensitive" } },
+            { user_name: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : undefined,
     orderBy: { updated_at: "desc" },
     take: Math.min(100, Math.max(1, limit)),
   });
 
   return rows.map((row) => ({
     id: row.id,
+    userId: row.user_id,
+    userName: row.user_name,
     title: row.title,
     provider: row.provider,
     model: row.model,
@@ -138,13 +140,13 @@ export async function listAiChatSessions(
 
 export async function getAiChatSessionDetail(
   sessionId: string,
-  userId: string
+  _userIdOrUndefined?: string
 ): Promise<{
   session: SerializedAiChatSessionSummary & { geminiInteractionId: string | null };
   messages: SerializedAiChatMessage[];
 } | null> {
-  const row = await prisma.aiChatSession.findFirst({
-    where: { id: sessionId, user_id: userId },
+  const row = await prisma.aiChatSession.findUnique({
+    where: { id: sessionId },
     include: {
       messages: {
         orderBy: { created_at: "asc" },
@@ -158,6 +160,8 @@ export async function getAiChatSessionDetail(
   return {
     session: {
       id: row.id,
+      userId: row.user_id,
+      userName: row.user_name,
       title: row.title,
       provider: row.provider,
       model: row.model,
@@ -204,14 +208,14 @@ export async function getAiChatSessionDetail(
 
 export async function getAiSessionHistoryForModel(
   sessionId: string,
-  userId: string,
+  _userIdOrUndefined?: string,
   maxMessages = 16
 ): Promise<{
   geminiInteractionId: string | null;
   history: AiChatHistoryMessage[];
 }> {
-  const session = await prisma.aiChatSession.findFirst({
-    where: { id: sessionId, user_id: userId },
+  const session = await prisma.aiChatSession.findUnique({
+    where: { id: sessionId },
     select: {
       gemini_interaction_id: true,
       messages: {
@@ -256,8 +260,8 @@ export async function ensureAiChatSession(params: {
   imageCount?: number;
 }): Promise<{ id: string; title: string; created: boolean }> {
   if (params.sessionId) {
-    const existing = await prisma.aiChatSession.findFirst({
-      where: { id: params.sessionId, user_id: params.userId },
+    const existing = await prisma.aiChatSession.findUnique({
+      where: { id: params.sessionId },
       select: { id: true, title: true },
     });
     if (existing) {
@@ -349,7 +353,7 @@ export async function appendAiChatMessage(params: {
 
 export async function renameAiChatSession(
   sessionId: string,
-  userId: string,
+  _userIdOrUndefined: string | undefined,
   title: string
 ): Promise<SerializedAiChatSessionSummary | null> {
   const cleanTitle = String(title || "").replace(/\s+/g, " ").trim().slice(0, 100);
@@ -357,19 +361,21 @@ export async function renameAiChatSession(
     throw new Error("Judul riwayat chat tidak boleh kosong.");
   }
 
-  const existing = await prisma.aiChatSession.findFirst({
-    where: { id: sessionId, user_id: userId },
+  const existing = await prisma.aiChatSession.findUnique({
+    where: { id: sessionId },
     select: { id: true },
   });
   if (!existing) return null;
 
   const updated = await prisma.aiChatSession.update({
     where: { id: sessionId },
-    data: { title: cleanTitle },
+    data: { title: cleanTitle, updated_at: new Date() },
   });
 
   return {
     id: updated.id,
+    userId: updated.user_id,
+    userName: updated.user_name,
     title: updated.title,
     provider: updated.provider,
     model: updated.model,
@@ -382,17 +388,17 @@ export async function renameAiChatSession(
 
 export async function deleteAiChatSession(
   sessionId: string,
-  userId: string
+  _userIdOrUndefined?: string
 ): Promise<boolean> {
   const result = await prisma.aiChatSession.deleteMany({
-    where: { id: sessionId, user_id: userId },
+    where: { id: sessionId },
   });
   return result.count > 0;
 }
 
 export async function updateAiMessageApprovalState(params: {
   sessionId: string;
-  userId: string;
+  userId?: string;
   messageId: string;
   actionId: string;
   approvalState: Record<string, unknown>;
@@ -401,7 +407,6 @@ export async function updateAiMessageApprovalState(params: {
     where: {
       id: params.messageId,
       session_id: params.sessionId,
-      session: { user_id: params.userId },
     },
     select: { id: true, approval_states_json: true },
   });
@@ -413,9 +418,15 @@ export async function updateAiMessageApprovalState(params: {
   );
   current[params.actionId] = params.approvalState;
 
-  await prisma.aiChatMessage.update({
-    where: { id: msg.id },
-    data: { approval_states_json: JSON.stringify(current) },
-  });
+  await prisma.$transaction([
+    prisma.aiChatMessage.update({
+      where: { id: msg.id },
+      data: { approval_states_json: JSON.stringify(current) },
+    }),
+    prisma.aiChatSession.update({
+      where: { id: params.sessionId },
+      data: { updated_at: new Date() },
+    }),
+  ]);
   return true;
 }

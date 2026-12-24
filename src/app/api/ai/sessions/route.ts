@@ -13,7 +13,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const q = request.nextUrl.searchParams.get("q") || "";
-    const sessions = await listAiChatSessions(auth.user.id, q, 60);
+    // Centralized across all Administrator accounts
+    const sessions = await listAiChatSessions(undefined, q, 60);
     return NextResponse.json(
       { success: true, sessions },
       { headers: NO_CACHE }

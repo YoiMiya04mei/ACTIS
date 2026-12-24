@@ -115,10 +115,18 @@ export const AiHistorySidebar: React.FC<AiHistorySidebarProps> = ({
       {/* Sidebar Top Controls */}
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
-            <MessageSquare className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Riwayat Chat ({sessions.length})</span>
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5 truncate">
+              <MessageSquare className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>Riwayat ({sessions.length})</span>
+            </span>
+            <span
+              className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0"
+              title="Riwayat chat terpusat & tersinkron untuk semua akun Administrator"
+            >
+              Terpusat
+            </span>
+          </div>
           {onCloseSidebar && (
             <button
               type="button"
@@ -278,10 +286,18 @@ export const AiHistorySidebar: React.FC<AiHistorySidebarProps> = ({
                               {item.lastMessagePreview}
                             </div>
                           )}
-                          <div className="text-[9px] text-slate-400 flex items-center gap-1.5 pt-0.5">
+                          <div className="text-[9px] text-slate-400 flex flex-wrap items-center gap-1 pt-0.5">
                             <span>{formatShortTime(item.updatedAt)}</span>
                             <span>&bull;</span>
                             <span>{item.messageCount} pesan</span>
+                            {item.userName && (
+                              <>
+                                <span>&bull;</span>
+                                <span className="truncate max-w-[110px]" title={`Dibuat oleh ${item.userName}`}>
+                                  {item.userName}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </button>
                         <div

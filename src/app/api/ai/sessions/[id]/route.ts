@@ -21,7 +21,7 @@ export async function GET(
 
   try {
     const { id } = await context.params;
-    const detail = await getAiChatSessionDetail(id, auth.user.id);
+    const detail = await getAiChatSessionDetail(id);
     if (!detail) {
       return NextResponse.json(
         { success: false, error: "Riwayat chat tidak ditemukan." },
@@ -79,7 +79,7 @@ export async function PATCH(
 
     const updated = await renameAiChatSession(
       id,
-      auth.user.id,
+      undefined,
       typeof body.title === "string" ? body.title : ""
     );
     if (!updated) {
@@ -111,7 +111,7 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const deleted = await deleteAiChatSession(id, auth.user.id);
+    const deleted = await deleteAiChatSession(id);
     if (!deleted) {
       return NextResponse.json(
         { success: false, error: "Riwayat chat tidak ditemukan." },

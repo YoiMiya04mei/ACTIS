@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   X,
   KeyRound,
@@ -85,18 +85,31 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     text: string;
   } | null>(null);
 
+  const prevOpenRef = useRef(false);
+  const initializedFromSettingsRef = useRef(false);
+
   useEffect(() => {
-    if (!isOpen || !settings) return;
-    setProvider(settings.provider);
-    setEnabled(settings.enabled);
-    setModel(settings.model);
-    setBaseUrl(settings.baseUrl || "");
-    setApiKeyInput("");
-    setShowApiKey(false);
-    setClearApiKey(false);
-    setExecutionPolicy(settings.executionPolicy);
-    setCustomSystemNotes(settings.customSystemNotes || "");
-    setStatusNotice(null);
+    const justOpened = isOpen && !prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+    if (!isOpen) {
+      initializedFromSettingsRef.current = false;
+      return;
+    }
+    if (!settings) return;
+    // Sync form fields only on modal open (or initial load while still empty), so background polling never wipes in-progress edits
+    if (justOpened || !initializedFromSettingsRef.current) {
+      initializedFromSettingsRef.current = true;
+      setProvider(settings.provider);
+      setEnabled(settings.enabled);
+      setModel(settings.model);
+      setBaseUrl(settings.baseUrl || "");
+      setApiKeyInput("");
+      setShowApiKey(false);
+      setClearApiKey(false);
+      setExecutionPolicy(settings.executionPolicy);
+      setCustomSystemNotes(settings.customSystemNotes || "");
+      setStatusNotice(null);
+    }
   }, [isOpen, settings]);
 
   if (!isOpen) return null;
@@ -452,6 +465,18 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
               placeholder="Contoh: Core BGP utama bernama CCR-CORE-JKT, hindari ubah VLAN 100 uplink, selalu gunakan AS 13xxxx saat membuat contoh BGP."
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
             />
+          </div>
+
+          {/* Shared Centralized Sync Info */}
+          <div className="px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-[11px] text-emerald-800 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Terpusat:</strong> Provider, API Key, model, dan kebijakan eksekusi dipakai bersama di semua akun Administrator &amp; browser.
+            </span>
+            {settings?.updatedBy && (
+              <span className="text-[10px] opacity-80">
+                Terakhir diubah oleh <strong>{settings.updatedBy}</strong>
+              </span>
+            )}
           </div>
 
           {/* Footer Buttons */}
