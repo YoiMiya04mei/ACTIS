@@ -28,6 +28,9 @@ import {
   FileSpreadsheet,
   Presentation,
   FileCode2,
+  FileArchive,
+  Paperclip,
+  File as FileIcon,
 } from "lucide-react";
 import { useCurrentUser } from "@/context/UserContext";
 import { AiSettingsModal } from "@/components/ai/AiSettingsModal";
@@ -51,16 +54,31 @@ import type {
 import {
   ALLOWED_AI_IMAGE_MIMES,
   MAX_AI_IMAGE_BYTES,
-  MAX_AI_IMAGES_PER_MESSAGE,
 } from "@/lib/aiImageUtils";
+import {
+  MAX_AI_FILES_PER_MESSAGE,
+  MAX_AI_FILE_BYTES,
+  MAX_AI_TOTAL_UPLOAD_BYTES,
+  getAttachmentBadgeLabel,
+  inferClientAttachmentCategory,
+  type AiAttachmentCategory,
+} from "@/lib/aiFileTypes";
 
 interface UploadedChatImage {
   id: string;
+  kind?: "image" | "file";
   name: string;
   mimeType: string;
   dataUrl?: string;
   sizeBytes: number;
   omitted?: boolean;
+  category?: AiAttachmentCategory;
+  fileExt?: string;
+  summary?: string;
+  entryCount?: number;
+  pageCount?: number;
+  truncated?: boolean;
+  rawFile?: File;
 }
 
 interface NetworkDeviceOption {
@@ -175,6 +193,26 @@ async function parseJsonSafe(res: Response): Promise<any> {
     return JSON.parse(text);
   } catch {
     throw new Error(text.slice(0, 220) || `HTTP ${res.status} respons tidak valid.`);
+  }
+}
+
+function renderAttachmentIcon(category?: AiAttachmentCategory, className = "w-4 h-4") {
+  switch (category) {
+    case "archive":
+      return <FileArchive className={className} />;
+    case "spreadsheet":
+      return <FileSpreadsheet className={className} />;
+    case "presentation":
+      return <Presentation className={className} />;
+    case "code":
+    case "config":
+      return <FileCode2 className={className} />;
+    case "pdf":
+    case "document":
+    case "text":
+      return <FileText className={className} />;
+    default:
+      return <FileIcon className={className} />;
   }
 }
 
@@ -658,51 +696,66 @@ export default function ActisAiAssistantPage() {
       const list = Array.from(files || []);
       if (list.length === 0) return;
 
-      const availableSlots = Math.max(0, MAX_AI_IMAGES_PER_MESSAGE - pendingImages.length);
+      const availableSlots = Math.max(0, MAX_AI_FILES_PER_MESSAGE - pendingImages.length);
       if (availableSlots === 0) {
-        setUploadError(`Maksimum ${MAX_AI_IMAGES_PER_MESSAGE} foto per pesan.`);
+        setUploadError(`Maksimum ${MAX_AI_FILES_PER_MESSAGE} lampiran file per pesan.`);
         return;
       }
 
       const toProcess = list.slice(0, availableSlots);
+      let runningBytes = pendingImages.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
       const loaded: UploadedChatImage[] = [];
 
       for (const file of toProcess) {
-        if (!ALLOWED_AI_IMAGE_MIMES.has(file.type)) {
-          setUploadError(
-            `Format '${file.name}' tidak didukung. Gunakan PNG, JPG, WEBP, atau GIF.`
-          );
+        const name = file.name || "lampiran";
+        if (file.size === 0) {
+          setUploadError(`File '${name}' kosong (0 byte).`);
           continue;
         }
-        if (file.size > MAX_AI_IMAGE_BYTES) {
-          setUploadError(`Ukuran '${file.name}' melebihi batas maksimum 5 MB.`);
+        if (file.size > MAX_AI_FILE_BYTES) {
+          setUploadError(`Ukuran '${name}' (${formatFileSize(file.size)}) melebihi batas maksimum 20 MB.`);
           continue;
         }
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ""));
-          reader.onerror = () => reject(new Error("Gagal membaca file."));
-          reader.readAsDataURL(file);
-        }).catch(() => "");
+        if (runningBytes + file.size > MAX_AI_TOTAL_UPLOAD_BYTES) {
+          setUploadError("Total ukuran seluruh lampiran melebihi batas 40 MB per pesan.");
+          break;
+        }
 
-        if (dataUrl) {
-          loaded.push({
-            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name || "screenshot.png",
-            mimeType: file.type,
-            dataUrl,
-            sizeBytes: file.size,
-          });
+        const category = inferClientAttachmentCategory(name, file.type);
+        const isPreviewableImage =
+          ALLOWED_AI_IMAGE_MIMES.has(file.type) && file.size <= MAX_AI_IMAGE_BYTES;
+
+        let dataUrl: string | undefined;
+        if (isPreviewableImage) {
+          dataUrl =
+            (await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ""));
+              reader.onerror = () => reject(new Error("Gagal membaca file."));
+              reader.readAsDataURL(file);
+            }).catch(() => "")) || undefined;
         }
+
+        runningBytes += file.size;
+        loaded.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: isPreviewableImage ? "image" : "file",
+          name,
+          mimeType: file.type || "application/octet-stream",
+          dataUrl,
+          sizeBytes: file.size,
+          category,
+          rawFile: file,
+        });
       }
 
       if (loaded.length > 0) {
         setPendingImages((prev) =>
-          [...prev, ...loaded].slice(0, MAX_AI_IMAGES_PER_MESSAGE)
+          [...prev, ...loaded].slice(0, MAX_AI_FILES_PER_MESSAGE)
         );
       }
     },
-    [pendingImages.length]
+    [pendingImages]
   );
 
   const sendChatMessage = async (overridePrompt?: string) => {
@@ -710,9 +763,12 @@ export default function ActisAiAssistantPage() {
     const attached = overridePrompt ? [] : pendingImages;
     if ((!rawText && attached.length === 0) || sendingChat || !isAdmin) return;
 
+    const hasNonImageFile = attached.some((a) => a.kind === "file");
     const text =
       rawText ||
-      "Tolong analisis foto/screenshot ini secara detail dan bantu tindakan yang diperlukan.";
+      (hasNonImageFile
+        ? "Tolong baca dan analisis isi lampiran file ini secara detail."
+        : "Tolong analisis foto/screenshot ini secara detail dan bantu tindakan yang diperlukan.");
 
     const tempUserId = `user-${Date.now()}`;
     const userMsg: ChatMessageItem = {
@@ -727,7 +783,7 @@ export default function ActisAiAssistantPage() {
       role: m.role,
       content:
         m.images && m.images.length > 0
-          ? `${m.content}\n[Lampiran: ${m.images.length} foto]`
+          ? `${m.content}\n[Lampiran: ${m.images.map((x) => x.name).join(", ")}]`
           : m.content,
     }));
 
@@ -738,7 +794,9 @@ export default function ActisAiAssistantPage() {
       setUploadError(null);
     }
     setSendingChat(true);
-    setStreamingStatus("Menghubungi ACTIS AI...");
+    setStreamingStatus(
+      hasNonImageFile ? "Mengunggah & membaca lampiran file..." : "Menghubungi ACTIS AI..."
+    );
     setStreamingTraces([]);
 
     let resolvedSessionId: string | null = activeSessionId;
@@ -777,25 +835,51 @@ export default function ActisAiAssistantPage() {
     };
 
     try {
-      const res = await fetch("/api/ai/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream, application/json",
-        },
-        body: JSON.stringify({
-          sessionId: activeSessionId,
-          message: text,
-          history: historySnapshot,
-          previousInteractionId: geminiInteractionId,
-          stream: true,
-          images: attached.map((img) => ({
-            name: img.name,
-            mimeType: img.mimeType,
-            dataBase64: img.dataUrl,
-          })),
-        }),
-      });
+      const hasRawFiles = attached.some((a) => Boolean(a.rawFile));
+      let res: Response;
+
+      if (hasRawFiles) {
+        const fd = new FormData();
+        if (activeSessionId) fd.append("sessionId", activeSessionId);
+        fd.append("message", rawText);
+        fd.append("history", JSON.stringify(historySnapshot));
+        if (geminiInteractionId) fd.append("previousInteractionId", geminiInteractionId);
+        fd.append("stream", "true");
+        for (const item of attached) {
+          if (item.rawFile) {
+            fd.append("files", item.rawFile, item.name);
+          }
+        }
+        res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: {
+            Accept: "text/event-stream, application/json",
+          },
+          body: fd,
+        });
+      } else {
+        res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream, application/json",
+          },
+          body: JSON.stringify({
+            sessionId: activeSessionId,
+            message: text,
+            history: historySnapshot,
+            previousInteractionId: geminiInteractionId,
+            stream: true,
+            images: attached
+              .filter((img) => Boolean(img.dataUrl))
+              .map((img) => ({
+                name: img.name,
+                mimeType: img.mimeType,
+                dataBase64: img.dataUrl,
+              })),
+          }),
+        });
+      }
 
       const contentType = res.headers.get("content-type") || "";
       let data: any = null;
@@ -845,7 +929,16 @@ export default function ActisAiAssistantPage() {
               if (payload.userMessageId) {
                 setMessages((prev) =>
                   prev.map((m) =>
-                    m.id === tempUserId ? { ...m, id: String(payload.userMessageId) } : m
+                    m.id === tempUserId
+                      ? {
+                          ...m,
+                          id: String(payload.userMessageId),
+                          images:
+                            Array.isArray(payload.attachments) && payload.attachments.length > 0
+                              ? (payload.attachments as UploadedChatImage[])
+                              : m.images,
+                        }
+                      : m
                   )
                 );
               }
@@ -1347,8 +1440,8 @@ export default function ActisAiAssistantPage() {
           {isDraggingImages && (
             <div className="absolute inset-0 z-20 bg-indigo-600/10 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
               <div className="px-5 py-3 rounded-2xl bg-indigo-600 text-white text-xs sm:text-sm font-bold shadow-lg flex items-center gap-2">
-                <ImagePlus className="w-5 h-5" />
-                <span>Lepas foto/screenshot di sini untuk dianalisis AI</span>
+                <Paperclip className="w-5 h-5" />
+                <span>Lepas file apa saja di sini untuk dibaca AI (ZIP, PDF, Office, kode, log, foto)</span>
               </div>
             </div>
           )}
@@ -1364,7 +1457,7 @@ export default function ActisAiAssistantPage() {
                     Halo {currentUser?.nama || "Administrator"}, ada yang bisa saya bantu?
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Minta saya membaca, mengubah konfigurasi, mem-backup perangkat MikroTik/Huawei/Cisco/Juniper lewat obrolan, membuat file <strong>Word (.docx)</strong>, <strong>PowerPoint (.pptx)</strong>, <strong>Excel (.xlsx)</strong>, <strong>PDF</strong>, &amp; <strong>CSV</strong> dari data live ACTIS maupun request custom, atau upload/paste screenshot untuk dianalisis.
+                    Minta saya membaca, mengubah konfigurasi, mem-backup perangkat MikroTik/Huawei/Cisco/Juniper lewat obrolan, membuat file <strong>Word (.docx)</strong>, <strong>PowerPoint (.pptx)</strong>, <strong>Excel (.xlsx)</strong>, <strong>PDF</strong>, &amp; <strong>CSV</strong> dari data live ACTIS maupun request custom, atau upload/drag <strong>file apa saja</strong> (ZIP, TAR.GZ, PDF, Office, kode, config, log, foto) untuk dibaca &amp; dianalisis.
                   </p>
                 </div>
 
@@ -1400,31 +1493,54 @@ export default function ActisAiAssistantPage() {
                       <div className="space-y-2">
                         {msg.images && msg.images.length > 0 && (
                           <div className="flex flex-wrap gap-2">
-                            {msg.images.map((img) =>
-                              img.dataUrl ? (
-                                <button
-                                  key={img.id}
-                                  type="button"
-                                  onClick={() => setLightboxImage(img)}
-                                  className="rounded-xl overflow-hidden border border-white/25 hover:opacity-90 transition cursor-pointer bg-black/20"
-                                  title={`Perbesar ${img.name}`}
-                                >
-                                  <img
-                                    src={img.dataUrl}
-                                    alt={img.name}
-                                    className="w-28 h-24 sm:w-36 sm:h-28 object-cover"
-                                  />
-                                </button>
-                              ) : (
+                            {msg.images.map((img) => {
+                              const isImgPreview = img.kind !== "file" && Boolean(img.dataUrl);
+                              if (isImgPreview) {
+                                return (
+                                  <button
+                                    key={img.id}
+                                    type="button"
+                                    onClick={() => setLightboxImage(img)}
+                                    className="rounded-xl overflow-hidden border border-white/25 hover:opacity-90 transition cursor-pointer bg-black/20"
+                                    title={`Perbesar ${img.name}`}
+                                  >
+                                    <img
+                                      src={img.dataUrl}
+                                      alt={img.name}
+                                      className="w-28 h-24 sm:w-36 sm:h-28 object-cover"
+                                    />
+                                  </button>
+                                );
+                              }
+                              const cat =
+                                img.category ||
+                                inferClientAttachmentCategory(img.name, img.mimeType);
+                              const badgeText = getAttachmentBadgeLabel(img.name, cat);
+                              return (
                                 <div
                                   key={img.id}
-                                  className="px-2.5 py-2 rounded-xl border border-white/25 bg-white/10 text-[10px] font-semibold flex items-center gap-1.5"
+                                  className="px-2.5 py-2 rounded-xl border border-white/25 bg-white/15 text-[10px] flex items-center gap-2 max-w-[260px]"
                                 >
-                                  <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="max-w-[140px] truncate">{img.name}</span>
+                                  <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
+                                    {renderAttachmentIcon(cat, "w-4 h-4")}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="font-bold truncate">{img.name}</div>
+                                    <div className="opacity-85 flex items-center gap-1.5 truncate">
+                                      <span className="font-mono font-black">{badgeText}</span>
+                                      <span>&bull;</span>
+                                      <span>{formatFileSize(img.sizeBytes)}</span>
+                                      {img.summary && (
+                                        <>
+                                          <span>&bull;</span>
+                                          <span className="truncate">{img.summary}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
-                              )
-                            )}
+                              );
+                            })}
                           </div>
                         )}
                         <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
@@ -1971,43 +2087,57 @@ export default function ActisAiAssistantPage() {
 
             {pendingImages.length > 0 && (
               <div className="flex flex-wrap gap-2 pb-1">
-                {pendingImages.map((img) => (
-                  <div
-                    key={img.id}
-                    className="relative group rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-1 pr-6 flex items-center gap-2 text-[10px]"
-                  >
-                    <img
-                      src={img.dataUrl}
-                      alt={img.name}
-                      className="w-10 h-10 rounded-lg object-cover shrink-0"
-                    />
-                    <div className="max-w-[120px]">
-                      <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                        {img.name}
-                      </div>
-                      <div className="text-slate-400">
-                        {Math.max(1, Math.round(img.sizeBytes / 1024))} KB
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
-                      }
-                      className="absolute top-1 right-1 p-0.5 rounded-full bg-slate-200 dark:bg-slate-800 hover:bg-rose-500 hover:text-white text-slate-600 dark:text-slate-300 cursor-pointer transition"
-                      title="Hapus foto"
+                {pendingImages.map((img) => {
+                  const cat =
+                    img.category || inferClientAttachmentCategory(img.name, img.mimeType);
+                  const badgeText = getAttachmentBadgeLabel(img.name, cat);
+                  return (
+                    <div
+                      key={img.id}
+                      className="relative group rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-1.5 pr-7 flex items-center gap-2 text-[10px]"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
+                      {img.dataUrl ? (
+                        <img
+                          src={img.dataUrl}
+                          alt={img.name}
+                          className="w-9 h-9 rounded-lg object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                          {renderAttachmentIcon(cat, "w-4 h-4")}
+                        </div>
+                      )}
+                      <div className="max-w-[170px]">
+                        <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                          {img.name}
+                        </div>
+                        <div className="text-slate-400 flex items-center gap-1">
+                          <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                            {badgeText}
+                          </span>
+                          <span>&bull;</span>
+                          <span>{formatFileSize(img.sizeBytes)}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingImages((prev) => prev.filter((x) => x.id !== img.id))
+                        }
+                        className="absolute top-1 right-1 p-0.5 rounded-full bg-slate-200 dark:bg-slate-800 hover:bg-rose-500 hover:text-white text-slate-600 dark:text-slate-300 cursor-pointer transition"
+                        title="Hapus lampiran"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -2022,11 +2152,11 @@ export default function ActisAiAssistantPage() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={sendingChat || pendingImages.length >= MAX_AI_IMAGES_PER_MESSAGE}
+                disabled={sendingChat || pendingImages.length >= MAX_AI_FILES_PER_MESSAGE}
                 className="p-3 rounded-xl bg-white dark:bg-slate-950 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-600 dark:text-slate-300 hover:text-indigo-600 border border-slate-300 dark:border-slate-700 shadow-2xs cursor-pointer disabled:opacity-50 shrink-0 transition"
-                title="Upload foto / screenshot (maks. 4 foto, PNG/JPG/WEBP/GIF ≤ 5 MB)"
+                title="Upload file apa saja: ZIP, TAR.GZ, PDF, Word, Excel, PPT, kode, config, log, gambar, dll. (maks. 6 file ≤ 20 MB)"
               >
-                <ImagePlus className="w-4 h-4" />
+                <Paperclip className="w-4 h-4" />
               </button>
               <textarea
                 rows={2}
@@ -2035,17 +2165,17 @@ export default function ActisAiAssistantPage() {
                 onPaste={(e) => {
                   const items = e.clipboardData?.items;
                   if (!items) return;
-                  const pastedImages: File[] = [];
+                  const pastedFiles: File[] = [];
                   for (let i = 0; i < items.length; i++) {
                     const it = items[i];
-                    if (it.kind === "file" && it.type.startsWith("image/")) {
+                    if (it.kind === "file") {
                       const f = it.getAsFile();
-                      if (f) pastedImages.push(f);
+                      if (f) pastedFiles.push(f);
                     }
                   }
-                  if (pastedImages.length > 0) {
+                  if (pastedFiles.length > 0) {
                     e.preventDefault();
-                    addImageFiles(pastedImages);
+                    addImageFiles(pastedFiles);
                   }
                 }}
                 onKeyDown={(e) => {
@@ -2054,7 +2184,7 @@ export default function ActisAiAssistantPage() {
                     sendChatMessage();
                   }
                 }}
-                placeholder="Tanya fitur ACTIS, suruh AI lihat/tulis/eksekusi perangkat, atau paste/upload foto..."
+                placeholder="Tanya fitur ACTIS, suruh AI lihat/tulis/eksekusi perangkat, atau upload/drag file apa saja (ZIP, PDF, Word, Excel, kode, foto)..."
                 className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
                 disabled={sendingChat}
               />
@@ -2074,7 +2204,7 @@ export default function ActisAiAssistantPage() {
               </button>
             </div>
             <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
-              <span>Enter kirim • Shift+Enter baris baru • Ctrl+V / Drag foto</span>
+              <span>Enter kirim • Shift+Enter baris baru • Ctrl+V / Drag file apa saja (maks. 20 MB/file)</span>
               <span>Hanya Administrator dapat mengeksekusi &amp; menulis perangkat</span>
             </div>
           </form>

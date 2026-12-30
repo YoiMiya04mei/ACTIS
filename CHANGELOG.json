@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.82",
+      "date": "2026-12-30T15:16:52+07:00",
+      "title": "Dukungan Baca Semua Jenis File di ACTIS AI Assistant",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Menambahkan pembaca file universal (src/lib/aiFileParser.ts) di ACTIS AI Assistant untuk membaca arsip ZIP/TAR/TAR.GZ/GZ (termasuk isi nested DOCX/PDF/kode/config dan forwarding gambar kecil), PDF (pdfjs-dist), Word (.docx/.odt/.rtf), Excel (.xlsx/.xlsm/.ods/.csv/.tsv), PowerPoint (.pptx/.odp), seluruh file teks/kode/config (.rsc/.cfg/.json/.yaml/.sql/.log/Dockerfile tanpa ekstensi), gambar, serta metadata/string file biner apa pun"
+        },
+        {
+          "type": "feat",
+          "text": "Memperbarui endpoint /api/ai/chat agar mendukung upload multipart/form-data (maks. 6 file, 20 MB/file, 40 MB total) tanpa bloat base64 sekaligus tetap kompatibel dengan JSON, menyimpan metadata + kutipan file untuk konteks multi-turn lintas akun tanpa migrasi skema Prisma baru"
+        },
+        {
+          "type": "feat",
+          "text": "Memperbarui antarmuka /ai-assistant agar file picker, drag-and-drop, dan paste menerima semua format file dengan tampilan kartu lampiran ringkas"
+        },
+        {
+          "type": "security",
+          "text": "Menambahkan proteksi zip-bomb/gzip-bomb (batas entri, batas ukuran baca per file & total, kedalaman rekursi 1), sanitasi nama file, ekstraksi murni read-only tanpa eksekusi file unggahan, serta stripping field server-only extractedText sebelum dikirim ke browser"
+        }
+      ]
+    },
+    {
       "version": "1.2.81",
       "date": "2026-12-30T13:15:24+07:00",
       "title": "Fitur Pertukaran Shift, Jam Shift & Libur pada Jadwal 24 Jam",

@@ -16,11 +16,14 @@ const nextConfig: NextConfig = {
     "docx",
     "exceljs",
     "pptxgenjs",
+    "jszip",
+    "pdfjs-dist",
   ],
   outputFileTracingIncludes: {
     "/api/**/*": [
       "./node_modules/generator-function/**/*",
       "./node_modules/async-function/**/*",
+      "./node_modules/pdfjs-dist/legacy/build/**/*",
     ],
   },
   experimental: {

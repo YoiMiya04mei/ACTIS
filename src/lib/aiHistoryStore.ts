@@ -3,16 +3,31 @@ import type { ValidatedAiImage } from "@/lib/aiImageUtils";
 import type { AiPendingCommandAction, AiToolTrace } from "@/lib/aiTools";
 import type { AiChatHistoryMessage } from "@/lib/aiProviderService";
 import type { AiGeneratedFileMeta } from "@/lib/aiFileGenerator";
+import type { AiAttachmentCategory } from "@/lib/aiFileTypes";
+import {
+  MAX_STORED_FILE_EXCERPT_CHARS,
+  type ParsedAiAttachment,
+} from "@/lib/aiFileParser";
 
 export const MAX_STORED_IMAGE_BYTES = 1_500_000; // 1.5 MB per thumbnail stored in PostgreSQL
 
 export interface StoredAiImageItem {
   id: string;
+  kind?: "image" | "file";
   name: string;
   mimeType: string;
   sizeBytes: number;
   dataUrl?: string;
   omitted?: boolean;
+  // Metadata for non-image uploaded files (stored cleanly inside images_json without Prisma migration)
+  category?: AiAttachmentCategory;
+  fileExt?: string;
+  summary?: string;
+  entryCount?: number;
+  pageCount?: number;
+  truncated?: boolean;
+  /** Server-only excerpt retained in DB for multi-turn follow-up context; stripped before sending to browser */
+  extractedText?: string;
 }
 
 export interface SerializedAiChatSessionSummary {
@@ -44,7 +59,11 @@ export interface SerializedAiChatMessage {
   isError?: boolean;
 }
 
-export function buildChatSessionTitle(message: string, imageCount = 0): string {
+export function buildChatSessionTitle(
+  message: string,
+  imageCount = 0,
+  fileNames?: string[]
+): string {
   const cleaned = String(message || "")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[#*_>`]/g, "")
@@ -52,6 +71,9 @@ export function buildChatSessionTitle(message: string, imageCount = 0): string {
     .trim();
 
   if (!cleaned) {
+    if (fileNames && fileNames.length > 0) {
+      return `Analisis File: ${fileNames[0]}`.slice(0, 72);
+    }
     return imageCount > 0
       ? `Analisis Foto (${imageCount} gambar)`
       : "Obrolan Baru";
@@ -79,6 +101,7 @@ export function sanitizeImagesForStorage(
     if (img.sizeBytes <= MAX_STORED_IMAGE_BYTES) {
       return {
         id,
+        kind: "image",
         name: img.name,
         mimeType: img.mimeType,
         sizeBytes: img.sizeBytes,
@@ -87,12 +110,87 @@ export function sanitizeImagesForStorage(
     }
     return {
       id,
+      kind: "image",
       name: img.name,
       mimeType: img.mimeType,
       sizeBytes: img.sizeBytes,
       omitted: true,
     };
   });
+}
+
+export function sanitizeAttachmentsForStorage(
+  attachments: ParsedAiAttachment[] | undefined
+): StoredAiImageItem[] {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  const items: StoredAiImageItem[] = [];
+  let totalExcerptChars = 0;
+  const maxTotalChars = MAX_STORED_FILE_EXCERPT_CHARS * 2; // 64 KB total per message
+
+  for (let idx = 0; idx < attachments.length; idx++) {
+    const att = attachments[idx];
+    if (att.visionImage) {
+      const img = att.visionImage;
+      if (img.sizeBytes <= MAX_STORED_IMAGE_BYTES) {
+        items.push({
+          id: att.id || `stored-img-${Date.now()}-${idx}`,
+          kind: "image",
+          name: att.name,
+          mimeType: img.mimeType,
+          sizeBytes: img.sizeBytes,
+          category: "image",
+          fileExt: att.fileExt,
+          summary: att.summary,
+          dataUrl: `data:${img.mimeType};base64,${img.base64}`,
+        });
+      } else {
+        items.push({
+          id: att.id || `stored-img-${Date.now()}-${idx}`,
+          kind: "image",
+          name: att.name,
+          mimeType: img.mimeType,
+          sizeBytes: img.sizeBytes,
+          category: "image",
+          fileExt: att.fileExt,
+          summary: att.summary,
+          omitted: true,
+        });
+      }
+      continue;
+    }
+
+    const remain = Math.max(0, maxTotalChars - totalExcerptChars);
+    const keepLen = Math.min(MAX_STORED_FILE_EXCERPT_CHARS, remain);
+    const excerpt =
+      keepLen > 0 && att.extractedText
+        ? att.extractedText.slice(0, keepLen)
+        : undefined;
+    if (excerpt) totalExcerptChars += excerpt.length;
+
+    items.push({
+      id: att.id || `stored-file-${Date.now()}-${idx}`,
+      kind: "file",
+      name: att.name,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+      category: att.category,
+      fileExt: att.fileExt,
+      summary: att.summary,
+      entryCount: att.entryCount,
+      pageCount: att.pageCount,
+      truncated: att.truncated || (Boolean(att.extractedText) && att.extractedText.length > keepLen),
+      omitted: true,
+      extractedText: excerpt,
+    });
+  }
+
+  return items;
+}
+
+export function stripServerOnlyAttachmentFields(
+  items: StoredAiImageItem[]
+): StoredAiImageItem[] {
+  return items.map(({ extractedText: _drop, ...rest }) => rest);
 }
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -190,7 +288,8 @@ export async function getAiChatSessionDetail(
         id: m.id,
         role: m.role === "assistant" ? "assistant" : "user",
         content: m.content,
-        images: images.length > 0 ? images : undefined,
+        images:
+          images.length > 0 ? stripServerOnlyAttachmentFields(images) : undefined,
         createdAt: m.created_at.toISOString(),
         provider: m.provider || undefined,
         model: m.model || undefined,
@@ -239,14 +338,27 @@ export async function getAiSessionHistoryForModel(
   return {
     geminiInteractionId: session.gemini_interaction_id,
     history: ordered.map((m) => {
-      const imgs = safeJsonParse<StoredAiImageItem[]>(m.images_json, []);
-      const content =
-        imgs.length > 0
-          ? `${m.content}\n[Lampiran: ${imgs.length} foto]`
-          : m.content;
+      const items = safeJsonParse<StoredAiImageItem[]>(m.images_json, []);
+      const imgs = items.filter((it) => it.kind !== "file");
+      const files = items.filter((it) => it.kind === "file");
+
+      let content = m.content;
+      if (imgs.length > 0) {
+        content += `\n[Lampiran: ${imgs.length} foto]`;
+      }
+      if (files.length > 0) {
+        const fileSummaryBlocks = files.map((f) => {
+          const header = `[Lampiran File: ${f.name}${f.summary ? ` — ${f.summary}` : ""}]`;
+          if (f.extractedText) {
+            return `${header}\n${f.extractedText.slice(0, 6000)}`;
+          }
+          return header;
+        });
+        content += `\n\n${fileSummaryBlocks.join("\n\n")}`;
+      }
       return {
         role: m.role === "assistant" ? "assistant" : "user",
-        content: content.slice(0, 12000),
+        content: content.slice(0, 18000),
       };
     }),
   };
@@ -258,6 +370,7 @@ export async function ensureAiChatSession(params: {
   userName: string;
   firstMessage: string;
   imageCount?: number;
+  fileNames?: string[];
 }): Promise<{ id: string; title: string; created: boolean }> {
   if (params.sessionId) {
     const existing = await prisma.aiChatSession.findUnique({
@@ -269,7 +382,11 @@ export async function ensureAiChatSession(params: {
     }
   }
 
-  const title = buildChatSessionTitle(params.firstMessage, params.imageCount);
+  const title = buildChatSessionTitle(
+    params.firstMessage,
+    params.imageCount,
+    params.fileNames
+  );
   const created = await prisma.aiChatSession.create({
     data: {
       user_id: params.userId,
