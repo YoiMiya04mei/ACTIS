@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.84",
+      "date": "2026-12-30T16:25:27+07:00",
+      "title": "Absen Wajib GPS & Tombol Masuk di Tengah Atas Tabel",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Menghapus kotak input Lokasi Absen dan Device Terdeteksi dari tampilan sebelum absen masuk sehingga keduanya terisi otomatis (auto-generate) saat menekan tombol Masuk"
+        },
+        {
+          "type": "improve",
+          "text": "Memindahkan tombol Masuk ke posisi tengah tepat di atas tabel Data Absensi dengan tampilan lebih bersih"
+        },
+        {
+          "type": "security",
+          "text": "Mewajibkan lokasi GPS aktif pada sisi browser maupun validasi server (POST /api/absen menolak check_in tanpa koordinat latitude/longitude GPS yang valid dan menghapus fallback IP)"
+        }
+      ]
+    },
+    {
       "version": "1.2.83",
       "date": "2026-12-30T16:01:58+07:00",
       "title": "Menu Absen Terintegrasi Jadwal Shift 24 Jam",

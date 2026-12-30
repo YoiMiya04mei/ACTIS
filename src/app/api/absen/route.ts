@@ -179,12 +179,23 @@ export async function POST(request: NextRequest) {
           ? Math.round(accRaw)
           : null;
 
+      if (latitude === null || longitude === null) {
+        return NextResponse.json(
+          {
+            success: false,
+            requiresGps: true,
+            error:
+              "Lokasi GPS wajib aktif untuk melakukan absen masuk. Aktifkan GPS perangkat dan izinkan akses lokasi di browser.",
+          },
+          { status: 400, headers: NO_CACHE }
+        );
+      }
+
       const rawLokasi = String(body?.lokasi || "").trim().slice(0, 220);
-      const fallbackLokasi =
-        latitude !== null && longitude !== null
-          ? `${latitude}, ${longitude}${accuracyMeters !== null ? ` (±${accuracyMeters}m)` : ""}`
-          : `IP: ${clientIp}`;
-      const lokasi = rawLokasi || fallbackLokasi;
+      const coordFallback = `${latitude}, ${longitude}${
+        accuracyMeters !== null ? ` (±${accuracyMeters}m)` : ""
+      }`;
+      const lokasi = rawLokasi || coordFallback;
 
       const nowIso = new Date().toISOString();
       const newRecord: AbsenRecord = {

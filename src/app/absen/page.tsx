@@ -12,7 +12,6 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
-  RefreshCw,
   Search,
   Pencil,
   Trash2,
@@ -50,23 +49,20 @@ export default function AbsenPage() {
   const [records, setRecords] = useState<AbsenRecord[]>([]);
   const [todayRecord, setTodayRecord] = useState<AbsenRecord | null>(null);
   const [todayShift, setTodayShift] = useState<ResolvedShiftInfo | null>(null);
-  const [detectedDevice, setDetectedDevice] = useState<string>("Mendeteksi...");
-  const [detectedIp, setDetectedIp] = useState<string>("");
   const [manualShift, setManualShift] = useState<AbsenShiftChoice>("NON_SHIFT");
 
   // Live WIB Clock
   const [nowWib, setNowWib] = useState(() => getWibDateParts(new Date()));
 
-  // Geolocation state
+  // Strict GPS capture state (auto-generated on Masuk, never shown as an input box)
   const [locLoading, setLocLoading] = useState(false);
-  const [lokasiLabel, setLokasiLabel] = useState<string>("");
-  const [gpsStatus, setGpsStatus] = useState<"idle" | "ok" | "fallback">("idle");
-  const [gpsCoords, setGpsCoords] = useState<{
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [pendingGps, setPendingGps] = useState<{
+    lokasi: string;
     latitude: number;
     longitude: number;
     accuracyMeters: number;
   } | null>(null);
-  const [gpsError, setGpsError] = useState<string | null>(null);
 
   // Notice banner
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -109,74 +105,83 @@ export default function AbsenPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const detectLocation = useCallback(async (fallbackIp = "") => {
+  const acquireStrictGps = useCallback(async (): Promise<{
+    lokasi: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+  }> => {
     if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      setGpsStatus("fallback");
-      setGpsError("Browser tidak mendukung GPS.");
-      if (fallbackIp) setLokasiLabel((prev) => prev || `IP: ${fallbackIp}`);
-      return;
+      throw new Error(
+        "Browser tidak mendukung GPS. Gunakan browser modern dengan fitur lokasi aktif."
+      );
     }
 
-    setLocLoading(true);
-    setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const acc = Math.round(pos.coords.accuracy || 0);
-        setGpsCoords({ latitude: lat, longitude: lng, accuracyMeters: acc });
-        const coordText = `${lat}, ${lng} (±${acc}m)`;
-        setLokasiLabel(coordText);
-        setGpsStatus("ok");
+    if (!window.isSecureContext) {
+      throw new Error(
+        "GPS browser memerlukan koneksi HTTPS. Buka ACTIS melalui HTTPS agar lokasi GPS dapat diakses."
+      );
+    }
 
-        // Best-effort reverse geocode in browser; falls back silently to GPS coords
-        try {
-          const controller = new AbortController();
-          const t = setTimeout(() => controller.abort(), 4000);
-          const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&accept-language=id`,
-            { signal: controller.signal }
-          );
-          clearTimeout(t);
-          if (geoRes.ok) {
-            const geoJson = await geoRes.json().catch(() => null);
-            const addr = geoJson?.address || {};
-            const shortParts = [
-              addr.road || addr.neighbourhood || addr.suburb,
-              addr.village || addr.city_district || addr.town || addr.city,
-              addr.state,
-            ].filter(Boolean);
-            const place =
-              shortParts.length > 0
-                ? shortParts.slice(0, 3).join(", ")
-                : typeof geoJson?.display_name === "string"
-                ? geoJson.display_name.split(",").slice(0, 3).join(",").trim()
-                : "";
-            if (place) {
-              setLokasiLabel(`${place} (${lat}, ${lng})`);
-            }
-          }
-        } catch {
-          // keep clean coordinate label
-        } finally {
-          setLocLoading(false);
-        }
-      },
-      (err) => {
-        setGpsStatus("fallback");
-        setGpsCoords(null);
-        setGpsError(
-          err.code === err.PERMISSION_DENIED
-            ? "Izin lokasi GPS ditolak — Anda dapat mengisi lokasi manual atau izinkan GPS di browser."
-            : "GPS tidak tersedia — Anda dapat mengisi lokasi manual."
+    const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      });
+    }).catch((err: GeolocationPositionError) => {
+      if (err?.code === 1) {
+        throw new Error(
+          "Akses lokasi GPS ditolak. Izinkan akses lokasi di browser & hidupkan GPS perangkat untuk bisa absen masuk."
         );
-        if (fallbackIp) {
-          setLokasiLabel((prev) => prev || `IP: ${fallbackIp}`);
+      }
+      if (err?.code === 2) {
+        throw new Error(
+          "Sinyal GPS tidak tersedia. Hidupkan GPS / Layanan Lokasi pada perangkat Anda lalu coba lagi."
+        );
+      }
+      throw new Error(
+        "Waktu pencarian lokasi GPS habis. Pastikan GPS aktif dan sinyal lokasi memadai, lalu klik Masuk kembali."
+      );
+    });
+
+    const latitude = Number(pos.coords.latitude.toFixed(6));
+    const longitude = Number(pos.coords.longitude.toFixed(6));
+    const accuracyMeters = Math.round(pos.coords.accuracy || 0);
+    let lokasi = `${latitude}, ${longitude} (±${accuracyMeters}m)`;
+
+    // Best-effort reverse geocode in browser; falls back cleanly to real GPS coordinates
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 4000);
+      const geoRes = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=16&accept-language=id`,
+        { signal: controller.signal }
+      );
+      clearTimeout(t);
+      if (geoRes.ok) {
+        const geoJson = await geoRes.json().catch(() => null);
+        const addr = geoJson?.address || {};
+        const shortParts = [
+          addr.road || addr.neighbourhood || addr.suburb,
+          addr.village || addr.city_district || addr.town || addr.city,
+          addr.state,
+        ].filter(Boolean);
+        const place =
+          shortParts.length > 0
+            ? shortParts.slice(0, 3).join(", ")
+            : typeof geoJson?.display_name === "string"
+            ? geoJson.display_name.split(",").slice(0, 3).join(",").trim()
+            : "";
+        if (place) {
+          lokasi = `${place} (${latitude}, ${longitude})`;
         }
-        setLocLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
-    );
+      }
+    } catch {
+      // keep verified GPS coordinate string
+    }
+
+    return { lokasi, latitude, longitude, accuracyMeters };
   }, []);
 
   const fetchAbsenData = useCallback(async () => {
@@ -190,12 +195,9 @@ export default function AbsenPage() {
       setRecords(Array.isArray(json.records) ? json.records : []);
       setTodayRecord(json.todayRecord || null);
       setTodayShift(json.todayShift || null);
-      setDetectedDevice(json.detectedDevice || "Browser");
-      setDetectedIp(json.detectedIp || "");
       if (json.todayShift?.shiftCode && json.todayShift.source === "jadwal") {
         setManualShift(json.todayShift.shiftCode);
       }
-      detectLocation(json.detectedIp || "");
     } catch (err) {
       setNotice({
         type: "error",
@@ -204,7 +206,7 @@ export default function AbsenPage() {
     } finally {
       setLoading(false);
     }
-  }, [detectLocation]);
+  }, []);
 
   useEffect(() => {
     fetchAbsenData();
@@ -260,27 +262,44 @@ export default function AbsenPage() {
     );
   }, [effectiveShift.scheduledStart, effectiveShift.shiftCode, nowWib]);
 
-  const submitCheckIn = async (reasonText = "") => {
+  const submitCheckIn = async (
+    gps: {
+      lokasi: string;
+      latitude: number;
+      longitude: number;
+      accuracyMeters: number;
+    },
+    reasonText = ""
+  ) => {
     setSubmitting("check_in");
     setNotice(null);
     setLateError(null);
+    setGpsError(null);
     try {
       const res = await fetch("/api/absen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "check_in",
-          lokasi: lokasiLabel.trim() || (detectedIp ? `IP: ${detectedIp}` : "Lokasi tidak tersedia"),
-          latitude: gpsCoords?.latitude ?? null,
-          longitude: gpsCoords?.longitude ?? null,
-          accuracyMeters: gpsCoords?.accuracyMeters ?? null,
+          lokasi: gps.lokasi,
+          latitude: gps.latitude,
+          longitude: gps.longitude,
+          accuracyMeters: gps.accuracyMeters,
           manualShift: effectiveShift.isFromJadwal ? undefined : effectiveShift.shiftCode,
           lateReason: reasonText.trim() || undefined,
         }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
+        if (json?.requiresGps) {
+          setGpsError(
+            json.error ||
+              "GPS wajib aktif untuk melakukan absen masuk."
+          );
+          return;
+        }
         if (json?.requiresLateReason) {
+          setPendingGps(gps);
           setLateModalInfo({
             lateMinutes: Number(json.lateMinutes) || 1,
             scheduledStart: String(json.scheduledStart || effectiveShift.scheduledStart || ""),
@@ -295,6 +314,7 @@ export default function AbsenPage() {
       if (json.todayRecord) setTodayRecord(json.todayRecord);
       if (Array.isArray(json.records)) setRecords(json.records);
       setLateModalOpen(false);
+      setPendingGps(null);
       setLateReason("");
       setNotice({ type: "success", text: json.message || "Absen masuk berhasil." });
       setTimeout(() => setNotice(null), 4500);
@@ -307,11 +327,41 @@ export default function AbsenPage() {
     }
   };
 
-  const handleClickMasuk = () => {
-    if (submitting || todayRecord) return;
-    if (previewLateMinutes > 0 && effectiveShift.scheduledStart) {
+  const handleClickMasuk = async () => {
+    if (submitting || locLoading || todayRecord) return;
+    setNotice(null);
+    setGpsError(null);
+    setLocLoading(true);
+    let gps: {
+      lokasi: string;
+      latitude: number;
+      longitude: number;
+      accuracyMeters: number;
+    };
+    try {
+      gps = await acquireStrictGps();
+    } catch (err) {
+      setGpsError(
+        err instanceof Error
+          ? err.message
+          : "GPS wajib diaktifkan untuk melakukan absen masuk."
+      );
+      setLocLoading(false);
+      return;
+    } finally {
+      setLocLoading(false);
+    }
+
+    const latestWib = getWibDateParts(new Date());
+    const lateNow = computeLateMinutes(
+      effectiveShift.scheduledStart,
+      latestWib,
+      effectiveShift.shiftCode
+    );
+    if (lateNow > 0 && effectiveShift.scheduledStart) {
+      setPendingGps(gps);
       setLateModalInfo({
-        lateMinutes: previewLateMinutes,
+        lateMinutes: lateNow,
         scheduledStart: effectiveShift.scheduledStart,
         shiftLabel: effectiveShift.shiftLabel,
       });
@@ -320,7 +370,8 @@ export default function AbsenPage() {
       setLateModalOpen(true);
       return;
     }
-    submitCheckIn();
+
+    await submitCheckIn(gps);
   };
 
   const handleAbsenAction = async (
@@ -580,140 +631,13 @@ export default function AbsenPage() {
           </div>
         )}
 
-        {/* Check-In Panel OR Today's Attendance Summary */}
+        {/* Today's Attendance Summary (Only shown after checking in) */}
         {loading ? (
-          <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500">
             <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
             <span>Memuat status absen...</span>
           </div>
-        ) : !todayRecord ? (
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-            {/* Shift Info */}
-            <div className="lg:col-span-3 space-y-1">
-              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Jadwal Shift Hari Ini</span>
-              </div>
-              {effectiveShift.isFromJadwal ? (
-                <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs">
-                  {shiftBadgeMeta && (
-                    <span
-                      className="px-1.5 py-0.5 rounded text-[10px] font-black border"
-                      style={{
-                        backgroundColor: shiftBadgeMeta.bgHex,
-                        color: shiftBadgeMeta.textHex,
-                        borderColor: shiftBadgeMeta.borderHex,
-                      }}
-                    >
-                      {shiftBadgeMeta.code}
-                    </span>
-                  )}
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    {effectiveShift.shiftLabel}
-                  </span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    {effectiveShift.hoursText}
-                  </span>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <select
-                    value={manualShift}
-                    onChange={(e) => setManualShift(e.target.value as AbsenShiftChoice)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    {MANUAL_SHIFT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  {todayShift?.yearMismatch && (
-                    <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                      Jadwal tersimpan untuk tahun {todayShift.scheduleYear} — pilih shift manual.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Lokasi */}
-            <div className="lg:col-span-4 space-y-1">
-              <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-rose-500" />
-                  <span>Lokasi Absen</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => detectLocation(detectedIp)}
-                  disabled={locLoading}
-                  className="normal-case inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3 h-3 ${locLoading ? "animate-spin" : ""}`} />
-                  <span>Refresh GPS</span>
-                </button>
-              </div>
-              <input
-                type="text"
-                value={lokasiLabel}
-                onChange={(e) => setLokasiLabel(e.target.value)}
-                maxLength={220}
-                placeholder={
-                  locLoading
-                    ? "Mendeteksi lokasi GPS..."
-                    : "Masukkan lokasi / izinkan GPS browser"
-                }
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-medium text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              {gpsError && (
-                <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                  {gpsError}
-                </p>
-              )}
-            </div>
-
-            {/* Device */}
-            <div className="lg:col-span-3 space-y-1">
-              <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <Laptop className="w-3.5 h-3.5 text-blue-500" />
-                <span>Device Terdeteksi</span>
-              </div>
-              <div
-                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-800 dark:text-slate-200 truncate"
-                title={`${detectedDevice}${detectedIp ? ` • IP: ${detectedIp}` : ""}`}
-              >
-                {detectedDevice}
-              </div>
-            </div>
-
-            {/* Tombol Masuk */}
-            <div className="lg:col-span-2">
-              <button
-                type="button"
-                disabled={Boolean(submitting)}
-                onClick={handleClickMasuk}
-                className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-black shadow-sm cursor-pointer disabled:opacity-60 transition ${
-                  previewLateMinutes > 0
-                    ? "bg-amber-600 hover:bg-amber-700"
-                    : "bg-emerald-600 hover:bg-emerald-700"
-                }`}
-              >
-                {submitting === "check_in" ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <LogIn className="w-4 h-4" />
-                )}
-                <span>Masuk</span>
-              </button>
-              {previewLateMinutes > 0 && effectiveShift.scheduledStart && (
-                <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 text-center mt-1">
-                  Telat {formatLateDuration(previewLateMinutes)} (jam {effectiveShift.scheduledStart})
-                </p>
-              )}
-            </div>
-          </div>
-        ) : (
+        ) : todayRecord ? (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
             <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700">
               <div className="text-[10px] font-bold uppercase text-slate-400">Mulai</div>
@@ -769,8 +693,96 @@ export default function AbsenPage() {
               </div>
             </div>
           </div>
-        )}
+        ) : null}
       </div>
+
+      {/* Centered Masuk Button Right Above Data Absensi (Lokasi & Device auto-generated via GPS + UA) */}
+      {!loading && !todayRecord && (
+        <div className="flex flex-col items-center justify-center gap-2.5 py-2">
+          <div className="flex items-center gap-2 text-xs">
+            <Clock className="w-3.5 h-3.5 text-slate-400" />
+            {effectiveShift.isFromJadwal ? (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                {shiftBadgeMeta && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[10px] font-black border"
+                    style={{
+                      backgroundColor: shiftBadgeMeta.bgHex,
+                      color: shiftBadgeMeta.textHex,
+                      borderColor: shiftBadgeMeta.borderHex,
+                    }}
+                  >
+                    {shiftBadgeMeta.code}
+                  </span>
+                )}
+                <span className="font-bold text-slate-900 dark:text-white">
+                  Shift {effectiveShift.shiftLabel}
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  {effectiveShift.hoursText}
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <select
+                  value={manualShift}
+                  onChange={(e) => setManualShift(e.target.value as AbsenShiftChoice)}
+                  aria-label="Pilih Jadwal Shift"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 shadow-2xs"
+                >
+                  {MANUAL_SHIFT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                {todayShift?.yearMismatch && (
+                  <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                    (Jadwal tersimpan tahun {todayShift.scheduleYear})
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={Boolean(submitting) || locLoading}
+            onClick={handleClickMasuk}
+            className={`inline-flex items-center justify-center gap-2.5 px-10 py-3 rounded-2xl text-white text-sm font-black shadow-md cursor-pointer disabled:opacity-60 transition ${
+              previewLateMinutes > 0
+                ? "bg-amber-600 hover:bg-amber-700 shadow-amber-500/25"
+                : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/25"
+            }`}
+          >
+            {submitting === "check_in" || locLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LogIn className="w-4 h-4" />
+            )}
+            <span>
+              {locLoading
+                ? "Mengambil Lokasi GPS..."
+                : submitting === "check_in"
+                ? "Menyimpan..."
+                : "Masuk"}
+            </span>
+          </button>
+
+          {previewLateMinutes > 0 && effectiveShift.scheduledStart && !gpsError && (
+            <p className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+              Telat {formatLateDuration(previewLateMinutes)} dari jam masuk {effectiveShift.scheduledStart} WIB
+            </p>
+          )}
+
+          {gpsError && (
+            <div className="max-w-lg px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-xs font-semibold text-rose-700 dark:text-rose-200 flex items-center gap-2 text-left">
+              <MapPin className="w-4 h-4 shrink-0 text-rose-600" />
+              <span>{gpsError}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Attendance Database Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
@@ -983,7 +995,14 @@ export default function AbsenPage() {
                   setLateError("Mohon isi alasan terlambat minimal 3 karakter.");
                   return;
                 }
-                submitCheckIn(lateReason);
+                if (!pendingGps) {
+                  setLateModalOpen(false);
+                  setGpsError(
+                    "Lokasi GPS belum tersedia. Aktifkan GPS perangkat lalu klik Masuk kembali."
+                  );
+                  return;
+                }
+                submitCheckIn(pendingGps, lateReason);
               }}
               className="p-5 space-y-3.5"
             >
