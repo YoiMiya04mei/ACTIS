@@ -207,8 +207,8 @@ export function Sidebar({
 
           {/* Navigation Links Grouped by Section (Styled like Photo 2) */}
           <div className="p-3 space-y-4 flex-1 min-h-0 overflow-y-auto scrollbar-none">
-            {/* TOP NAVIGATION: DASHBOARD UTAMA, JADWAL SHIFT & ACTIS AI ASSISTANT (ADMIN ONLY) */}
-            {(hasMenuAccess("dashboard") || hasMenuAccess("jadwal_shift") || (isAdministrator && hasMenuAccess("ai_assistant"))) && (
+            {/* TOP NAVIGATION: DASHBOARD UTAMA, JADWAL 24 JAM (SEMUA AKUN) & ACTIS AI ASSISTANT (ADMIN ONLY) */}
+            {(hasMenuAccess("dashboard") || hasMenuAccess("jadwal") || (isAdministrator && hasMenuAccess("ai_assistant"))) && (
               <div className="space-y-1.5">
                 {hasMenuAccess("dashboard") && (
                 <Link
@@ -234,26 +234,26 @@ export function Sidebar({
                 </Link>
                 )}
 
-                {hasMenuAccess("jadwal_shift") && (
+                {hasMenuAccess("jadwal") && (
                 <Link
-                  href="/jadwal-shift"
+                  href="/jadwal"
                   onClick={onCloseMobile}
                   className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
-                    pathname.startsWith("/jadwal-shift")
-                      ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold shadow-sm shadow-blue-500/20"
+                    pathname.startsWith("/jadwal")
+                      ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white font-bold shadow-sm shadow-amber-500/20"
                       : "text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white"
                   }`}
-                  title="Jadwal Shift NOC 24 Jam"
+                  title="Jadwal Shift 24 Jam (Semua Level Akun)"
                 >
                   <div className="flex items-center space-x-3">
                     <CalendarDays
                       className={`w-5 h-5 shrink-0 ${
-                        pathname.startsWith("/jadwal-shift")
+                        pathname.startsWith("/jadwal")
                           ? "text-white"
-                          : "text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400"
+                          : "text-slate-400 group-hover:text-amber-500 dark:group-hover:text-amber-400"
                       }`}
                     />
-                    <span>Jadwal Shift</span>
+                    <span>Jadwal 24 Jam</span>
                   </div>
                 </Link>
                 )}

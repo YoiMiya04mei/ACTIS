@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.80",
+      "date": "2026-12-30T10:48:06+07:00",
+      "title": "Menu Jadwal 24 Jam 2027 Minimalis (/jadwal) untuk Semua Level Akun",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Ganti dan rapikan menu jadwal menjadi tampilan minimalis Jadwal 24 Jam 2027 (/jadwal) tepat di bawah Dashboard dengan warna dan jam shift persis Excel (P/PAGI #FFD966, S/SORE #F4B084, M/MALAM #C9C9C9, L/LIBUR #FF0000) beserta Group 1-4 (DANDI, FITRA, NANDAN, INTAN), pilihan 12 bulan/1 bulan, filter per group, dan highlight hari ini/akhir pekan."
+        },
+        {
+          "type": "feat",
+          "text": "Tambahkan endpoint /api/jadwal (GET untuk semua akun login; PUT khusus Administrator untuk edit sel shift, ganti nama anggota, atau reset ke default Excel 2027)."
+        },
+        {
+          "type": "improve",
+          "text": "Aktifkan flag alwaysLocked pada menu jadwal agar tampil otomatis di semua level akun termasuk Admin Gudang dan seluruh role kustom; perbarui panduan ACTIS AI Knowledge Base."
+        }
+      ]
+    },
+    {
       "version": "1.2.79",
       "date": "2026-12-30T10:11:01+07:00",
       "title": "Menu Jadwal Shift NOC 24 Jam Minimalis",

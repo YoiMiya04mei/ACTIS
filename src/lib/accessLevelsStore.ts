@@ -21,6 +21,7 @@ const MIGRATED_NEW_MENUS: { key: MenuAccessKey; inheritFrom?: MenuAccessKey }[] 
   { key: "email_inbox" },
   { key: "settings_ip_whitelist" },
   { key: "ai_assistant" },
+  { key: "jadwal" },
 ];
 
 export interface StoredAccessLevelsPayload {
