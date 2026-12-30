@@ -10,6 +10,7 @@ export type ActisRoleKey = ActisDefaultRoleKey | (string & {});
 export type MenuAccessKey =
   | "dashboard"
   | "jadwal"
+  | "absen"
   | "orders"
   | "tools_hub"
   | "queue"
@@ -130,6 +131,7 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
     items: [
       { key: "dashboard", label: "Dashboard", href: "/dashboard" },
       { key: "jadwal", label: "Jadwal 24 Jam", href: "/jadwal", alwaysLocked: true },
+      { key: "absen", label: "Absen", href: "/absen", alwaysLocked: true },
       { key: "orders", label: "Order & Progress", href: "/orders/new" },
       { key: "tools_hub", label: "Portal Tools Hub", href: "/tools" },
     ],
@@ -312,6 +314,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   noc_engineer: [
     "dashboard",
     "jadwal",
+    "absen",
     "orders",
     "tools_hub",
     "queue",
@@ -348,6 +351,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   field_engineer: [
     "dashboard",
     "jadwal",
+    "absen",
     "tools_hub",
     "queue",
     "pop_sites",
@@ -366,6 +370,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   sales_corporate: [
     "dashboard",
     "jadwal",
+    "absen",
     "orders",
     "tools_hub",
     "queue",
@@ -383,6 +388,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   warehouse_admin: [
     "dashboard",
     "jadwal",
+    "absen",
     "inv_dashboard",
     "inv_items",
     "inv_stock",
@@ -576,6 +582,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
 
   if (clean === "/dashboard" || clean.startsWith("/dashboard/")) return "dashboard";
   if (clean === "/jadwal" || clean.startsWith("/jadwal/")) return "jadwal";
+  if (clean === "/absen" || clean.startsWith("/absen/")) return "absen";
   if (clean === "/orders" || clean.startsWith("/orders/")) return "orders";
   if (clean === "/queue" || clean.startsWith("/queue/")) return "queue";
   if (clean.startsWith("/pop-sites")) return "pop_sites";

@@ -3,7 +3,8 @@ PANDUAN LENGKAP FITUR WEB-APP ACTIS (ISP PROVISIONING, NETWORK, INVENTORY & NOC 
 
 1. UTAMA:
    - Dashboard (/dashboard): Ringkasan statistik real-time (antrean aktif, POP Site UP/DOWN, pelanggan Enterprise, IPAM, VLAN, aktivitas log, & notifikasi).
-   - Jadwal 24 Jam (/jadwal): Jadwal shift 24 jam minimalis 2027 sesuai Excel (4 grup: GROUP 1 DANDI, GROUP 2 FITRA, GROUP 3 NANDAN, GROUP 4 INTAN; warna shift P/PAGI #FFD966, S/SORE #F4B084, M/MALAM #C9C9C9, L/LIBUR #FF0000; tampilan 12 bulan & 1 bulan, filter per group, tampil di semua level akun, edit khusus Administrator).
+   - Jadwal 24 Jam (/jadwal): Jadwal shift 24 jam minimalis 2027 sesuai Excel (4 grup: GROUP 1 DANDI, GROUP 2 FITRA, GROUP 3 NANDAN, GROUP 4 INTAN; warna shift P/PAGI #FFD966, S/SORE #F4B084, M/MALAM #C9C9C9, L/LIBUR #FF0000; tampilan 12 bulan & 1 bulan, filter per group, fitur Tukar Shift / Tukar Libur, tampil di semua level akun, edit & persetujuan khusus Administrator).
+   - Absen (/absen): Absensi pemilik akun login (tampil di semua level akun) dengan deteksi otomatis lokasi GPS & device, pencocokan jam masuk terhadap Jadwal 24 Jam (muncul pop-up wajib alasan terlambat jika lewat jam masuk shift), tombol kanan atas Lembur / Pulang Lembur & Pulang setelah absen masuk, tabel database (NO, Nama, Lokasi, Device, Mulai, Pulang, Masuk Lembur, Pulang Lembur, Tanggal), serta edit/hapus data tabel khusus Administrator.
    - Order & Progress (/orders/new, /orders/[id]/progress): Registrasi tiket layanan baru (Aktivasi Baru, Upgrade, Downgrade, Isolir, Unisolir, Terminate, Unterminate) untuk kategori POP Site maupun Enterprise, dilengkapi progress tracking, upload hasil tes, & notifikasi Telegram/WhatsApp Gateway.
    - Portal Tools Hub (/tools): Hub pintasan ke utilitas NOC (MikroTik Tools, Traffic QoS, Aktivasi Huawei, Dokumen & Surat).
 

@@ -44,6 +44,7 @@ import {
   ShieldAlert,
   Sparkles,
   CalendarDays,
+  Fingerprint,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -207,8 +208,8 @@ export function Sidebar({
 
           {/* Navigation Links Grouped by Section (Styled like Photo 2) */}
           <div className="p-3 space-y-4 flex-1 min-h-0 overflow-y-auto scrollbar-none">
-            {/* TOP NAVIGATION: DASHBOARD UTAMA, JADWAL 24 JAM (SEMUA AKUN) & ACTIS AI ASSISTANT (ADMIN ONLY) */}
-            {(hasMenuAccess("dashboard") || hasMenuAccess("jadwal") || (isAdministrator && hasMenuAccess("ai_assistant"))) && (
+            {/* TOP NAVIGATION: DASHBOARD UTAMA, JADWAL 24 JAM, ABSEN (SEMUA AKUN) & ACTIS AI ASSISTANT (ADMIN ONLY) */}
+            {(hasMenuAccess("dashboard") || hasMenuAccess("jadwal") || hasMenuAccess("absen") || (isAdministrator && hasMenuAccess("ai_assistant"))) && (
               <div className="space-y-1.5">
                 {hasMenuAccess("dashboard") && (
                 <Link
@@ -254,6 +255,30 @@ export function Sidebar({
                       }`}
                     />
                     <span>Jadwal 24 Jam</span>
+                  </div>
+                </Link>
+                )}
+
+                {hasMenuAccess("absen") && (
+                <Link
+                  href="/absen"
+                  onClick={onCloseMobile}
+                  className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+                    pathname.startsWith("/absen")
+                      ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold shadow-sm shadow-emerald-500/20"
+                      : "text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                  title="Absen Masuk, Lembur & Pulang (Semua Level Akun)"
+                >
+                  <div className="flex items-center space-x-3">
+                    <Fingerprint
+                      className={`w-5 h-5 shrink-0 ${
+                        pathname.startsWith("/absen")
+                          ? "text-white"
+                          : "text-slate-400 group-hover:text-emerald-500 dark:group-hover:text-emerald-400"
+                      }`}
+                    />
+                    <span>Absen</span>
                   </div>
                 </Link>
                 )}

@@ -4,6 +4,33 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.83",
+      "date": "2026-12-30T16:01:58+07:00",
+      "title": "Menu Absen Terintegrasi Jadwal Shift 24 Jam",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Menambahkan menu Absen (/absen) di sidebar tepat di bawah Jadwal 24 Jam yang tampil di semua level akun (alwaysLocked) dengan tombol Masuk otomatis menggunakan identitas user login"
+        },
+        {
+          "type": "feat",
+          "text": "Menampilkan dan mencatat lokasi (GPS browser + reverse geocode dengan fallback IP/manual) serta device yang digunakan (browser, OS, tipe perangkat) secara otomatis saat absen masuk"
+        },
+        {
+          "type": "feat",
+          "text": "Menyesuaikan jam masuk dengan Jadwal 24 Jam (P 06:00, S 14:00, M 22:00 WIB) dan memunculkan pop-up wajib alasan terlambat jika melewati jam masuk shift"
+        },
+        {
+          "type": "feat",
+          "text": "Menampilkan pilihan kanan atas Lembur / Pulang Lembur dan Pulang setelah absen masuk, serta tabel database berkolom NO, Nama, Lokasi, Device, Mulai, Pulang, Masuk Lembur, Pulang Lembur, dan Tanggal menggunakan SystemSetting actis_absen_records_v1 tanpa migrasi skema Prisma baru"
+        },
+        {
+          "type": "security",
+          "text": "Identitas user, IP, device, timestamp WIB, dan validasi keterlambatan diverifikasi di server; aksi Edit dan Hapus data absen pada tabel dibatasi khusus akun Administrator serta tercatat di Activity Log"
+        }
+      ]
+    },
+    {
       "version": "1.2.82",
       "date": "2026-12-30T15:16:52+07:00",
       "title": "Dukungan Baca Semua Jenis File di ACTIS AI Assistant",
