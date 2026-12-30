@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.81",
+      "date": "2026-12-30T13:15:24+07:00",
+      "title": "Fitur Pertukaran Shift, Jam Shift & Libur pada Jadwal 24 Jam",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Menambahkan fitur Tukar Shift / Jam Shift (P/S/M) dan Tukar Libur (L) di halaman /jadwal mendukung tukar lintas group pada tanggal sama, lintas tanggal, maupun group sama di dua tanggal berbeda"
+        },
+        {
+          "type": "feat",
+          "text": "Menambahkan modal Tukar Shift minimalis dengan pratinjau langsung Sebelum -> Sesudah, modal Riwayat & Persetujuan Tukar (dengan badge Menunggu), serta indikator titik pada sel yang telah ditukar"
+        },
+        {
+          "type": "feat",
+          "text": "Menambahkan API /api/jadwal/swaps dan penyimpanan PostgreSQL SystemSetting actis_jadwal_swaps_v1 tanpa migrasi skema Prisma baru"
+        },
+        {
+          "type": "security",
+          "text": "Semua level akun dapat mengajukan pertukaran (PENDING) dan membatalkan pengajuan miliknya; persetujuan, penolakan, penerapan langsung, dan pengembalian (revert) dibatasi khusus Administrator serta tercatat di Activity Log"
+        }
+      ]
+    },
+    {
       "version": "1.2.80",
       "date": "2026-12-30T10:48:06+07:00",
       "title": "Menu Jadwal 24 Jam 2027 Minimalis (/jadwal) untuk Semua Level Akun",

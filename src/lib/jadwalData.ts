@@ -33,6 +33,118 @@ export interface JadwalSchedulePayload {
 }
 
 export const JADWAL_SETTING_KEY = "actis_jadwal_24jam_v1";
+export const JADWAL_SWAPS_SETTING_KEY = "actis_jadwal_swaps_v1";
+
+export type JadwalSwapType = "swap_shift" | "swap_off";
+export type JadwalSwapStatus = "PENDING" | "APPROVED" | "REJECTED" | "REVERTED";
+
+export interface JadwalSwapRecord {
+  id: string;
+  swapType: JadwalSwapType;
+  status: JadwalSwapStatus;
+  groupAId: string;
+  groupALabel: string;
+  memberA: string;
+  monthA: number;
+  dayA: number;
+  shiftABefore: ShiftCode;
+  shiftAAfter: ShiftCode;
+  groupBId: string;
+  groupBLabel: string;
+  memberB: string;
+  monthB: number;
+  dayB: number;
+  shiftBBefore: ShiftCode;
+  shiftBAfter: ShiftCode;
+  reason: string;
+  requestedBy: string;
+  requestedById: string;
+  requestedAt: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
+}
+
+export function isValidJadwalDate(
+  schedule: JadwalSchedulePayload,
+  monthNum: number,
+  day: number
+): boolean {
+  const m = schedule.months.find((x) => x.month === monthNum);
+  if (!m) return false;
+  return Number.isInteger(day) && day >= 1 && day <= m.days;
+}
+
+export function getShiftChar(
+  schedule: JadwalSchedulePayload,
+  monthNum: number,
+  groupId: string,
+  day: number
+): ShiftCode {
+  const m = schedule.months.find((x) => x.month === monthNum);
+  const raw = m?.shifts?.[groupId]?.[day - 1] || "L";
+  return isValidShiftCode(raw) ? raw : "L";
+}
+
+/**
+ * Pure atomic helper that swaps two schedule cells (can be same day across groups,
+ * across different days for swapping days off, or even same group swapping two days).
+ */
+export function applyShiftSwap(
+  schedule: JadwalSchedulePayload,
+  params: {
+    groupAId: string;
+    monthA: number;
+    dayA: number;
+    groupBId: string;
+    monthB: number;
+    dayB: number;
+  }
+): {
+  nextSchedule: JadwalSchedulePayload;
+  beforeA: ShiftCode;
+  beforeB: ShiftCode;
+  afterA: ShiftCode;
+  afterB: ShiftCode;
+} {
+  if (!schedule.groups.some((g) => g.id === params.groupAId)) {
+    throw new Error("Group Pihak 1 tidak ditemukan.");
+  }
+  if (!schedule.groups.some((g) => g.id === params.groupBId)) {
+    throw new Error("Group Pihak 2 tidak ditemukan.");
+  }
+  if (!isValidJadwalDate(schedule, params.monthA, params.dayA)) {
+    throw new Error("Tanggal Pihak 1 tidak valid.");
+  }
+  if (!isValidJadwalDate(schedule, params.monthB, params.dayB)) {
+    throw new Error("Tanggal Pihak 2 tidak valid.");
+  }
+  if (
+    params.groupAId === params.groupBId &&
+    params.monthA === params.monthB &&
+    params.dayA === params.dayB
+  ) {
+    throw new Error("Tidak bisa menukar group dan tanggal yang persis sama.");
+  }
+
+  const beforeA = getShiftChar(schedule, params.monthA, params.groupAId, params.dayA);
+  const beforeB = getShiftChar(schedule, params.monthB, params.groupBId, params.dayB);
+  const afterA = beforeB;
+  const afterB = beforeA;
+
+  const nextSchedule = structuredClone(schedule);
+  const mA = nextSchedule.months.find((x) => x.month === params.monthA)!;
+  const charsA = (mA.shifts[params.groupAId] || "").padEnd(mA.days, "L").split("");
+  charsA[params.dayA - 1] = afterA;
+  mA.shifts[params.groupAId] = charsA.join("");
+
+  const mB = nextSchedule.months.find((x) => x.month === params.monthB)!;
+  const charsB = (mB.shifts[params.groupBId] || "").padEnd(mB.days, "L").split("");
+  charsB[params.dayB - 1] = afterB;
+  mB.shifts[params.groupBId] = charsB.join("");
+
+  return { nextSchedule, beforeA, beforeB, afterA, afterB };
+}
 
 /** Exact Excel color palette & hours from JADWAL 24JAM 2027 */
 export const SHIFT_META: Record<ShiftCode, ShiftMeta> = {
