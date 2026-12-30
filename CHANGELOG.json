@@ -4,6 +4,29 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.79",
+      "date": "2026-12-30T10:11:01+07:00",
+      "title": "Menu Jadwal Shift NOC 24 Jam Minimalis",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Tambah menu Jadwal Shift (/jadwal-shift) minimalis dengan tampilan matriks bulanan, ringkasan shift hari ini (Pagi/Sore/Malam/Libur), navigasi bulan/tahun, dan legenda warna selaras file Excel Jadwal_Shift_NOCS_NEW.xlsx"
+        },
+        {
+          "type": "feat",
+          "text": "Rotasi otomatis 4 grup (DANDI, FITRA, NANDAN, INTAN) mengikuti pola Excel 2026 (asimetris) dan transisi otomatis ke pola seimbang 2-2-2-2 pada 2027+ serta opsi ubah pola/jam shift/PIC"
+        },
+        {
+          "type": "feat",
+          "text": "Klik sel untuk ubah manual (P/S/M/L/Cuti/Sakit/Izin atau reset otomatis) tersimpan terpusat di PostgreSQL SystemSetting untuk Admin & NOC Engineer, lengkap dengan ekspor Excel bulanan & tahunan"
+        },
+        {
+          "type": "improve",
+          "text": "Daftarkan hak akses jadwal_shift di Level Akses, tautan Sidebar di bawah Dashboard, dan dokumentasi singkat ACTIS AI Assistant"
+        }
+      ]
+    },
+    {
       "version": "1.2.78",
       "date": "2026-12-24T16:30:34+07:00",
       "title": "Screenshot Live Web-App & Embed Gambar Asli ke Chat, DOCX, PPTX, PDF",

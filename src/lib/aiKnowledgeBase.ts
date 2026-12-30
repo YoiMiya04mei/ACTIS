@@ -3,6 +3,7 @@ PANDUAN LENGKAP FITUR WEB-APP ACTIS (ISP PROVISIONING, NETWORK, INVENTORY & NOC 
 
 1. UTAMA:
    - Dashboard (/dashboard): Ringkasan statistik real-time (antrean aktif, POP Site UP/DOWN, pelanggan Enterprise, IPAM, VLAN, aktivitas log, & notifikasi).
+   - Jadwal Shift (/jadwal-shift): Jadwal shift NOC 24 jam (4 grup rotasi otomatis mengikuti format Excel 2026 & 2027 2-2-2-2, ringkasan shift hari ini, edit manual per sel termasuk Cuti/Sakit/Izin, atur nama PIC/jam shift, serta ekspor Excel).
    - Order & Progress (/orders/new, /orders/[id]/progress): Registrasi tiket layanan baru (Aktivasi Baru, Upgrade, Downgrade, Isolir, Unisolir, Terminate, Unterminate) untuk kategori POP Site maupun Enterprise, dilengkapi progress tracking, upload hasil tes, & notifikasi Telegram/WhatsApp Gateway.
    - Portal Tools Hub (/tools): Hub pintasan ke utilitas NOC (MikroTik Tools, Traffic QoS, Aktivasi Huawei, Dokumen & Surat).
 

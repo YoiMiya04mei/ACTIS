@@ -9,6 +9,7 @@ export type ActisRoleKey = ActisDefaultRoleKey | (string & {});
 
 export type MenuAccessKey =
   | "dashboard"
+  | "jadwal_shift"
   | "orders"
   | "tools_hub"
   | "queue"
@@ -128,6 +129,7 @@ export const ACTIS_ACCESS_CATEGORIES: readonly ActisMenuCategoryDefinition[] = [
     label: "Utama",
     items: [
       { key: "dashboard", label: "Dashboard", href: "/dashboard" },
+      { key: "jadwal_shift", label: "Jadwal Shift", href: "/jadwal-shift" },
       { key: "orders", label: "Order & Progress", href: "/orders/new" },
       { key: "tools_hub", label: "Portal Tools Hub", href: "/tools" },
     ],
@@ -309,6 +311,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   admin: [...ALL_ACTIS_MENU_KEYS],
   noc_engineer: [
     "dashboard",
+    "jadwal_shift",
     "orders",
     "tools_hub",
     "queue",
@@ -344,6 +347,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   ],
   field_engineer: [
     "dashboard",
+    "jadwal_shift",
     "tools_hub",
     "queue",
     "pop_sites",
@@ -361,6 +365,7 @@ export const DEFAULT_ROLE_MENU_PERMISSIONS: Record<
   ],
   sales_corporate: [
     "dashboard",
+    "jadwal_shift",
     "orders",
     "tools_hub",
     "queue",
@@ -569,6 +574,7 @@ export function getRequiredMenuForPathname(pathname: string | null | undefined):
   }
 
   if (clean === "/dashboard" || clean.startsWith("/dashboard/")) return "dashboard";
+  if (clean === "/jadwal-shift" || clean.startsWith("/jadwal-shift/")) return "jadwal_shift";
   if (clean === "/orders" || clean.startsWith("/orders/")) return "orders";
   if (clean === "/queue" || clean.startsWith("/queue/")) return "queue";
   if (clean.startsWith("/pop-sites")) return "pop_sites";
