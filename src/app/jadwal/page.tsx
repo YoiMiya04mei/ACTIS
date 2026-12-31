@@ -5,10 +5,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Pencil,
-  Save,
   X,
-  RotateCcw,
   Loader2,
   CheckCircle2,
   AlertTriangle,
@@ -23,7 +20,6 @@ import {
   DEFAULT_JADWAL_2027,
   SHIFT_META,
   SHIFT_ORDER,
-  cycleShiftCode,
   getDayShortInfo,
   getShiftChar,
   type JadwalSchedulePayload,
@@ -101,11 +97,7 @@ export default function Jadwal24JamPage() {
   const isAdmin = currentUser?.role === "admin";
 
   const [schedule, setSchedule] = useState<JadwalSchedulePayload>(DEFAULT_JADWAL_2027);
-  const [draft, setDraft] = useState<JadwalSchedulePayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [canEdit, setCanEdit] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>("all");
@@ -131,7 +123,7 @@ export default function Jadwal24JamPage() {
   const [dayB, setDayB] = useState<number>(1);
   const [swapReason, setSwapReason] = useState<string>("");
 
-  const activeData = isEditing && draft ? draft : schedule;
+  const activeData = schedule;
 
   const todayInfo = useMemo(() => {
     const now = new Date();
@@ -164,7 +156,6 @@ export default function Jadwal24JamPage() {
         const json = await res.json();
         if (json?.success && json.data) {
           setSchedule(json.data);
-          setCanEdit(Boolean(json.canEdit));
         }
       }
     } catch {
@@ -362,115 +353,6 @@ export default function Jadwal24JamPage() {
     return map;
   }, [swaps, activeData.months]);
 
-  const startEdit = () => {
-    setDraft(structuredClone(schedule));
-    setIsEditing(true);
-    setNotice(null);
-  };
-
-  const cancelEdit = () => {
-    setDraft(null);
-    setIsEditing(false);
-    setNotice(null);
-  };
-
-  const handleToggleCell = (monthNum: number, groupId: string, dayIdx0: number) => {
-    if (!isEditing || !draft) return;
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        months: prev.months.map((m) => {
-          if (m.month !== monthNum) return m;
-          const curStr = m.shifts[groupId] || "";
-          const chars = curStr.split("");
-          chars[dayIdx0] = cycleShiftCode(chars[dayIdx0] || "L");
-          return {
-            ...m,
-            shifts: {
-              ...m.shifts,
-              [groupId]: chars.join(""),
-            },
-          };
-        }),
-      };
-    });
-  };
-
-  const handleMemberChange = (groupId: string, nextMember: string) => {
-    if (!isEditing || !draft) return;
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        groups: prev.groups.map((g) =>
-          g.id === groupId ? { ...g, member: nextMember.toUpperCase() } : g
-        ),
-      };
-    });
-  };
-
-  const handleSave = async () => {
-    if (!draft || saving) return;
-    setSaving(true);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/jadwal", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: draft }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json?.success) {
-        throw new Error(json?.error || "Gagal menyimpan perubahan jadwal.");
-      }
-      setSchedule(json.data);
-      setDraft(null);
-      setIsEditing(false);
-      setNotice({ type: "success", text: json.message || "Jadwal berhasil disimpan." });
-      setTimeout(() => setNotice(null), 3500);
-    } catch (err) {
-      setNotice({
-        type: "error",
-        text: err instanceof Error ? err.message : "Gagal menyimpan jadwal.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleResetDefault = async () => {
-    if (saving) return;
-    setSaving(true);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/jadwal", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset_default" }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json?.success) {
-        throw new Error(json?.error || "Gagal reset jadwal.");
-      }
-      setSchedule(json.data);
-      setDraft(null);
-      setIsEditing(false);
-      setNotice({
-        type: "success",
-        text: "Jadwal dikembalikan ke data asli Excel 2027.",
-      });
-      setTimeout(() => setNotice(null), 3500);
-    } catch (err) {
-      setNotice({
-        type: "error",
-        text: err instanceof Error ? err.message : "Gagal reset jadwal.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const visibleMonths = useMemo(() => {
     if (viewMode === "single") {
       return activeData.months.filter((m) => m.month === selectedMonth);
@@ -547,83 +429,29 @@ export default function Jadwal24JamPage() {
             </div>
 
             {/* Swap Shift / Off & History Buttons (Visible to ALL roles) */}
-            {!isEditing && (
-              <>
-                <button
-                  type="button"
-                  onClick={openSwapModal}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer transition"
-                  title="Tukar jam shift (P/S/M) atau tukar hari libur (L)"
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5" />
-                  <span>Tukar Shift</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHistoryModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer transition"
-                  title="Lihat riwayat & persetujuan pertukaran shift / libur"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Riwayat Tukar</span>
-                  {pendingSwapCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black leading-4 min-w-[18px] text-center">
-                      {pendingSwapCount}
-                    </span>
-                  )}
-                </button>
-              </>
-            )}
-
-            {/* Subtle Admin Edit Controls */}
-            {(isAdmin || canEdit) && !isEditing && (
-              <button
-                type="button"
-                onClick={startEdit}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer transition"
-                title="Edit shift atau nama anggota (khusus Admin)"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit</span>
-              </button>
-            )}
-
-            {isEditing && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleResetDefault}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  title="Kembalikan ke default Excel 2027"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Reset</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={cancelEdit}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Batal</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
-                >
-                  {saving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Save className="w-3.5 h-3.5" />
-                  )}
-                  <span>Simpan</span>
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={openSwapModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer transition"
+              title="Tukar jam shift (P/S/M) atau tukar hari libur (L)"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>Tukar Shift</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer transition"
+              title="Lihat riwayat & persetujuan pertukaran shift / libur"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Riwayat Tukar</span>
+              {pendingSwapCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black leading-4 min-w-[18px] text-center">
+                  {pendingSwapCount}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
@@ -694,13 +522,6 @@ export default function Jadwal24JamPage() {
             })}
           </div>
         </div>
-
-        {/* Inline Edit Hint or Notice */}
-        {isEditing && (
-          <div className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
-            Mode Edit aktif: klik sel mana saja untuk mengganti shift secara berurutan (<strong>P → S → M → L</strong>). Nama pemilik group otomatis mengikuti penugasan <strong>Group Shift</strong> di menu <strong>Pengaturan User Akses</strong>.
-          </div>
-        )}
 
         {notice && (
           <div
@@ -896,25 +717,12 @@ export default function Jadwal24JamPage() {
                                     isToday ? "ring-2 ring-inset ring-blue-600" : ""
                                   }`}
                                 >
-                                  {isEditing ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleToggleCell(month.month, grp.id, day - 1)
-                                      }
-                                      title={`${tip} (Klik untuk ubah)`}
-                                      className="w-full h-7 text-[11px] font-black hover:brightness-95 transition cursor-pointer flex items-center justify-center"
-                                    >
-                                      {meta.code}
-                                    </button>
-                                  ) : (
-                                    <div
-                                      title={tip}
-                                      className="w-full h-7 text-[11px] font-black flex items-center justify-center select-none"
-                                    >
-                                      {meta.code}
-                                    </div>
-                                  )}
+                                  <div
+                                    title={tip}
+                                    className="w-full h-7 text-[11px] font-black flex items-center justify-center select-none"
+                                  >
+                                    {meta.code}
+                                  </div>
                                   {swapTip && (
                                     <span
                                       aria-label="Sudah ditukar"

@@ -4,6 +4,17 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.88",
+      "date": "2026-12-31T10:13:42+07:00",
+      "title": "Hapus Tombol Edit pada Header Jadwal 24 Jam",
+      "changes": [
+        {
+          "type": "improve",
+          "text": "Menghapus tombol Edit beserta mode edit manual inline di halaman /jadwal sehingga header tampil lebih ringkas dengan tombol 1 Bulan/12 Bulan, Tukar Shift, dan Riwayat Tukar"
+        }
+      ]
+    },
+    {
       "version": "1.2.87",
       "date": "2026-12-31T09:53:02+07:00",
       "title": "Group Shift di Pengaturan User, Sinkronisasi Jadwal 24 Jam & Lock Jam Absen Otomatis",
