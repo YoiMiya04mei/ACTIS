@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.85",
+      "date": "2026-12-31T08:58:00+07:00",
+      "title": "Panduan Interaktif Mengaktifkan GPS pada Menu Absen",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Menambahkan pop-up panduan langkah demi langkah mengaktifkan GPS (GpsGuideModal) yang otomatis terbuka saat GPS mati, izin ditolak, sinyal habis, atau dibuka tanpa HTTPS, lengkap dengan tab Laptop/PC (Chrome/Edge/Firefox + Windows/macOS), Android, dan iPhone/iPad"
+        },
+        {
+          "type": "feat",
+          "text": "Menambahkan deteksi izin GPS real-time (navigator.permissions.onchange), tombol Cek Ulang GPS & Muat Ulang, link Buka Versi HTTPS jika diakses lewat HTTP, serta transisi otomatis ke status hijau GPS Sudah Aktif dengan tombol Lanjut Absen Masuk"
+        },
+        {
+          "type": "improve",
+          "text": "Menambahkan tombol Panduan Aktifkan GPS pada banner peringatan di bawah tombol Masuk agar panduan dapat dibuka kembali kapan saja"
+        }
+      ]
+    },
+    {
       "version": "1.2.84",
       "date": "2026-12-30T16:25:27+07:00",
       "title": "Absen Wajib GPS & Tombol Masuk di Tengah Atas Tabel",

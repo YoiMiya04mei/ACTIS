@@ -31,6 +31,18 @@ import {
   type AbsenShiftChoice,
   type ResolvedShiftInfo,
 } from "@/lib/absenUtils";
+import {
+  GpsGuideModal,
+  type GpsErrorReason,
+} from "@/components/absen/GpsGuideModal";
+
+class GpsCaptureError extends Error {
+  reason: GpsErrorReason;
+  constructor(reason: GpsErrorReason, message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 const MANUAL_SHIFT_OPTIONS: Array<{ value: AbsenShiftChoice; label: string }> = [
   { value: "P", label: "PAGI (06:00 - 14:00)" },
@@ -57,6 +69,14 @@ export default function AbsenPage() {
   // Strict GPS capture state (auto-generated on Masuk, never shown as an input box)
   const [locLoading, setLocLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsErrorReason, setGpsErrorReason] = useState<GpsErrorReason>("denied");
+  const [gpsGuideOpen, setGpsGuideOpen] = useState(false);
+  const [gpsReadyInfo, setGpsReadyInfo] = useState<{
+    lokasi: string;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+  } | null>(null);
   const [pendingGps, setPendingGps] = useState<{
     lokasi: string;
     latitude: number;
@@ -112,13 +132,15 @@ export default function AbsenPage() {
     accuracyMeters: number;
   }> => {
     if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      throw new Error(
+      throw new GpsCaptureError(
+        "unsupported",
         "Browser tidak mendukung GPS. Gunakan browser modern dengan fitur lokasi aktif."
       );
     }
 
     if (!window.isSecureContext) {
-      throw new Error(
+      throw new GpsCaptureError(
+        "insecure_http",
         "GPS browser memerlukan koneksi HTTPS. Buka ACTIS melalui HTTPS agar lokasi GPS dapat diakses."
       );
     }
@@ -131,16 +153,19 @@ export default function AbsenPage() {
       });
     }).catch((err: GeolocationPositionError) => {
       if (err?.code === 1) {
-        throw new Error(
+        throw new GpsCaptureError(
+          "denied",
           "Akses lokasi GPS ditolak. Izinkan akses lokasi di browser & hidupkan GPS perangkat untuk bisa absen masuk."
         );
       }
       if (err?.code === 2) {
-        throw new Error(
+        throw new GpsCaptureError(
+          "unavailable",
           "Sinyal GPS tidak tersedia. Hidupkan GPS / Layanan Lokasi pada perangkat Anda lalu coba lagi."
         );
       }
-      throw new Error(
+      throw new GpsCaptureError(
+        "timeout",
         "Waktu pencarian lokasi GPS habis. Pastikan GPS aktif dan sinyal lokasi memadai, lalu klik Masuk kembali."
       );
     });
@@ -213,10 +238,11 @@ export default function AbsenPage() {
   }, [fetchAbsenData]);
 
   useEffect(() => {
-    if (!lateModalOpen && !editingRecord) return;
+    if (!lateModalOpen && !editingRecord && !gpsGuideOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setLateModalOpen(false);
+        setGpsGuideOpen(false);
         setEditingRecord(null);
         setEditDraft(null);
         setConfirmDeleteId(null);
@@ -224,7 +250,65 @@ export default function AbsenPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lateModalOpen, editingRecord]);
+  }, [lateModalOpen, editingRecord, gpsGuideOpen]);
+
+  const checkGpsFromGuide = useCallback(async () => {
+    if (locLoading) return;
+    setLocLoading(true);
+    try {
+      const gps = await acquireStrictGps();
+      setGpsReadyInfo(gps);
+      setGpsError(null);
+    } catch (err) {
+      setGpsReadyInfo(null);
+      if (err instanceof GpsCaptureError) {
+        setGpsErrorReason(err.reason);
+        setGpsError(err.message);
+      } else {
+        setGpsErrorReason("unavailable");
+        setGpsError(
+          err instanceof Error
+            ? err.message
+            : "GPS belum aktif. Silakan ikuti panduan di atas."
+        );
+      }
+    } finally {
+      setLocLoading(false);
+    }
+  }, [acquireStrictGps, locLoading]);
+
+  // Live listener: automatically detects the moment user enables Location permission in browser
+  useEffect(() => {
+    if (!gpsGuideOpen || gpsReadyInfo) return;
+    if (typeof navigator === "undefined" || !("permissions" in navigator)) return;
+
+    let active = true;
+    let statusObj: PermissionStatus | null = null;
+
+    navigator.permissions
+      .query({ name: "geolocation" as PermissionName })
+      .then((perm) => {
+        if (!active) return;
+        statusObj = perm;
+        if (perm.state === "granted") {
+          checkGpsFromGuide();
+        }
+        perm.onchange = () => {
+          if (!active) return;
+          if (perm.state === "granted") {
+            checkGpsFromGuide();
+          }
+        };
+      })
+      .catch(() => {
+        // browser doesn't support geolocation permission query
+      });
+
+    return () => {
+      active = false;
+      if (statusObj) statusObj.onchange = null;
+    };
+  }, [gpsGuideOpen, gpsReadyInfo, checkGpsFromGuide]);
 
   // Effective shift used for check-in lateness preview
   const effectiveShift = useMemo(() => {
@@ -327,10 +411,42 @@ export default function AbsenPage() {
     }
   };
 
+  const proceedWithVerifiedGps = useCallback(
+    async (gps: {
+      lokasi: string;
+      latitude: number;
+      longitude: number;
+      accuracyMeters: number;
+    }) => {
+      const latestWib = getWibDateParts(new Date());
+      const lateNow = computeLateMinutes(
+        effectiveShift.scheduledStart,
+        latestWib,
+        effectiveShift.shiftCode
+      );
+      if (lateNow > 0 && effectiveShift.scheduledStart) {
+        setPendingGps(gps);
+        setLateModalInfo({
+          lateMinutes: lateNow,
+          scheduledStart: effectiveShift.scheduledStart,
+          shiftLabel: effectiveShift.shiftLabel,
+        });
+        setLateReason("");
+        setLateError(null);
+        setLateModalOpen(true);
+        return;
+      }
+      await submitCheckIn(gps);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveShift.scheduledStart, effectiveShift.shiftCode, effectiveShift.shiftLabel]
+  );
+
   const handleClickMasuk = async () => {
     if (submitting || locLoading || todayRecord) return;
     setNotice(null);
     setGpsError(null);
+    setGpsReadyInfo(null);
     setLocLoading(true);
     let gps: {
       lokasi: string;
@@ -341,37 +457,25 @@ export default function AbsenPage() {
     try {
       gps = await acquireStrictGps();
     } catch (err) {
-      setGpsError(
-        err instanceof Error
-          ? err.message
-          : "GPS wajib diaktifkan untuk melakukan absen masuk."
-      );
+      if (err instanceof GpsCaptureError) {
+        setGpsErrorReason(err.reason);
+        setGpsError(err.message);
+      } else {
+        setGpsErrorReason("unavailable");
+        setGpsError(
+          err instanceof Error
+            ? err.message
+            : "GPS wajib diaktifkan untuk melakukan absen masuk."
+        );
+      }
+      setGpsGuideOpen(true);
       setLocLoading(false);
       return;
     } finally {
       setLocLoading(false);
     }
 
-    const latestWib = getWibDateParts(new Date());
-    const lateNow = computeLateMinutes(
-      effectiveShift.scheduledStart,
-      latestWib,
-      effectiveShift.shiftCode
-    );
-    if (lateNow > 0 && effectiveShift.scheduledStart) {
-      setPendingGps(gps);
-      setLateModalInfo({
-        lateMinutes: lateNow,
-        scheduledStart: effectiveShift.scheduledStart,
-        shiftLabel: effectiveShift.shiftLabel,
-      });
-      setLateReason("");
-      setLateError(null);
-      setLateModalOpen(true);
-      return;
-    }
-
-    await submitCheckIn(gps);
+    await proceedWithVerifiedGps(gps);
   };
 
   const handleAbsenAction = async (
@@ -776,9 +880,18 @@ export default function AbsenPage() {
           )}
 
           {gpsError && (
-            <div className="max-w-lg px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-xs font-semibold text-rose-700 dark:text-rose-200 flex items-center gap-2 text-left">
-              <MapPin className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>{gpsError}</span>
+            <div className="max-w-xl px-4 py-2.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-xs font-semibold text-rose-700 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center gap-2.5 text-left">
+              <div className="flex items-start gap-2 flex-1">
+                <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span>{gpsError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGpsGuideOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 cursor-pointer transition"
+              >
+                Panduan Aktifkan GPS
+              </button>
             </div>
           )}
         </div>
@@ -1310,6 +1423,28 @@ export default function AbsenPage() {
           </div>
         </div>
       )}
+
+      {/* Interactive Step-by-Step GPS Activation Guide Modal */}
+      <GpsGuideModal
+        isOpen={gpsGuideOpen}
+        onClose={() => setGpsGuideOpen(false)}
+        reason={gpsErrorReason}
+        errorMessage={
+          gpsError ||
+          "Akses lokasi GPS belum aktif. Ikuti panduan di bawah sampai status berubah aktif."
+        }
+        gpsActive={Boolean(gpsReadyInfo)}
+        accuracyMeters={gpsReadyInfo?.accuracyMeters}
+        checking={locLoading}
+        onRetryGps={checkGpsFromGuide}
+        onProceedCheckIn={() => {
+          if (!gpsReadyInfo) return;
+          const verified = gpsReadyInfo;
+          setGpsGuideOpen(false);
+          setGpsReadyInfo(null);
+          proceedWithVerifiedGps(verified);
+        }}
+      />
     </div>
   );
 }
