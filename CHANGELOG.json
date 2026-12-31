@@ -4,6 +4,21 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.86",
+      "date": "2026-12-31T09:21:56+07:00",
+      "title": "Fix Blokir GPS Permissions-Policy & Auto-Prompt Allow Lokasi",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Mengubah header Permissions-Policy di src/middleware.ts dari geolocation=() menjadi geolocation=(self) karena sebelumnya memblokir sensor GPS dan mencegah pop-up Allow browser muncul meski izin Location di Chrome sudah Allow"
+        },
+        {
+          "type": "improve",
+          "text": "Memunculkan pop-up native Allow Location browser secara otomatis saat membuka /absen ketika izin masih berstatus prompt dan mendeteksi pesan blokir Permissions-Policy secara akurat"
+        }
+      ]
+    },
+    {
       "version": "1.2.85",
       "date": "2026-12-31T08:58:00+07:00",
       "title": "Panduan Interaktif Mengaktifkan GPS pada Menu Absen",

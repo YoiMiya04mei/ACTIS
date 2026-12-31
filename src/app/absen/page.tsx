@@ -152,6 +152,13 @@ export default function AbsenPage() {
         maximumAge: 0,
       });
     }).catch((err: GeolocationPositionError) => {
+      const msg = String(err?.message || "");
+      if (/permissions policy|feature policy|disabled in this document/i.test(msg)) {
+        throw new GpsCaptureError(
+          "denied",
+          "Geolocation diblokir oleh header Permissions-Policy server/proxy. Pastikan header Permissions-Policy mengizinkan geolocation=(self) lalu muat ulang halaman."
+        );
+      }
       if (err?.code === 1) {
         throw new GpsCaptureError(
           "denied",
@@ -236,6 +243,37 @@ export default function AbsenPage() {
   useEffect(() => {
     fetchAbsenData();
   }, [fetchAbsenData]);
+
+  // Proactively trigger the browser's native "Allow Location" popup on entering /absen
+  // whenever permission hasn't been decided yet ('prompt') and user hasn't checked in today.
+  useEffect(() => {
+    if (loading || todayRecord) return;
+    if (typeof window === "undefined" || !window.isSecureContext) return;
+    if (!("geolocation" in navigator) || !("permissions" in navigator)) return;
+
+    let active = true;
+    navigator.permissions
+      .query({ name: "geolocation" as PermissionName })
+      .then((perm) => {
+        if (!active || perm.state !== "prompt") return;
+        navigator.geolocation.getCurrentPosition(
+          () => {
+            // Permission granted via native popup — cleared quietly without showing input boxes
+          },
+          () => {
+            // Handled explicitly when user clicks Masuk
+          },
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+        );
+      })
+      .catch(() => {
+        // ignore if browser does not support geolocation permission query
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [loading, todayRecord]);
 
   useEffect(() => {
     if (!lateModalOpen && !editingRecord && !gpsGuideOpen) return;
