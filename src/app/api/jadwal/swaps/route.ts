@@ -13,6 +13,7 @@ import {
   saveStoredJadwal,
   saveStoredJadwalSwaps,
 } from "@/lib/jadwalSwapStore";
+import { getResolvedJadwalWithOwners } from "@/lib/shiftGroupStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,7 +80,7 @@ export async function POST(request: NextRequest) {
     const dayB = parseInt(String(body.dayB), 10);
     const reason = String(body.reason || "").trim().slice(0, 240);
 
-    const schedule = await getStoredJadwal();
+    const { schedule } = await getResolvedJadwalWithOwners();
     const grpA = schedule.groups.find((g) => g.id === groupAId);
     const grpB = schedule.groups.find((g) => g.id === groupBId);
     if (!grpA || !grpB) {
@@ -169,11 +170,12 @@ export async function POST(request: NextRequest) {
 
     let updatedSchedule = schedule;
     if (applyNow) {
-      updatedSchedule = await saveStoredJadwal({
+      await saveStoredJadwal({
         ...swapResult.nextSchedule,
         updatedAt: nowIso,
         updatedBy: auth.user.nama,
       });
+      updatedSchedule = (await getResolvedJadwalWithOwners()).schedule;
     }
 
     const clientIp = getRequestClientIp(request);
@@ -265,11 +267,12 @@ export async function PATCH(request: NextRequest) {
         monthB: target.monthB,
         dayB: target.dayB,
       });
-      updatedSchedule = await saveStoredJadwal({
+      await saveStoredJadwal({
         ...res.nextSchedule,
         updatedAt: nowIso,
         updatedBy: auth.user.nama,
       });
+      updatedSchedule = (await getResolvedJadwalWithOwners()).schedule;
       swaps[idx] = {
         ...target,
         status: "APPROVED",
@@ -312,11 +315,12 @@ export async function PATCH(request: NextRequest) {
         monthB: target.monthB,
         dayB: target.dayB,
       });
-      updatedSchedule = await saveStoredJadwal({
+      await saveStoredJadwal({
         ...res.nextSchedule,
         updatedAt: nowIso,
         updatedBy: auth.user.nama,
       });
+      updatedSchedule = (await getResolvedJadwalWithOwners()).schedule;
       swaps[idx] = {
         ...target,
         status: "REVERTED",

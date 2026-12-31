@@ -24,6 +24,7 @@ export interface AppUser {
     | "warehouse_admin"
     | "request_barang"
     | string;
+  shift_group?: string;
   request_barang_access?: boolean | null;
   created_at?: string;
 }
@@ -100,6 +101,7 @@ interface UserContextType {
     email: string;
     password: string;
     role: string;
+    shift_group?: string;
   }) => Promise<{ success: boolean; error?: string; data?: any }>;
   updateUser: (
     id: string,
@@ -108,6 +110,7 @@ interface UserContextType {
       email: string;
       role: string;
       password?: string;
+      shift_group?: string;
     }
   ) => Promise<{ success: boolean; error?: string; data?: any; message?: string }>;
   deleteUser: (id: string) => Promise<{ success: boolean; error?: string; message?: string }>;
@@ -441,6 +444,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     email: string;
     password: string;
     role: string;
+    shift_group?: string;
   }) => {
     try {
       const res = await fetch("/api/users", {
@@ -470,6 +474,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       email: string;
       role: string;
       password?: string;
+      shift_group?: string;
     }
   ) => {
     try {

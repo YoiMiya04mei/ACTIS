@@ -7,6 +7,7 @@ import {
   JADWAL_SETTING_KEY,
   sanitizeJadwalPayload,
 } from "@/lib/jadwalData";
+import { getResolvedJadwalWithOwners } from "@/lib/shiftGroupStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,31 +23,13 @@ export async function GET(request: NextRequest) {
   if (!auth.ok) return auth.response;
 
   try {
-    const row = await prisma.systemSetting.findUnique({
-      where: { key: JADWAL_SETTING_KEY },
-    });
-
-    if (!row?.value) {
-      return NextResponse.json(
-        {
-          success: true,
-          data: DEFAULT_JADWAL_2027,
-          canEdit: auth.user.role === "admin",
-        },
-        { headers: NO_CACHE }
-      );
-    }
-
-    const parsed = JSON.parse(row.value);
-    const data = sanitizeJadwalPayload({
-      ...parsed,
-      updatedAt: parsed?.updatedAt || row.updated_at.toISOString(),
-    });
+    const resolved = await getResolvedJadwalWithOwners();
 
     return NextResponse.json(
       {
         success: true,
-        data,
+        data: resolved.schedule,
+        usersByGroup: resolved.usersByGroup,
         canEdit: auth.user.role === "admin",
       },
       { headers: NO_CACHE }
@@ -114,13 +97,16 @@ export async function PUT(request: NextRequest) {
       user_agent: userAgent,
     }).catch(() => {});
 
+    const resolved = await getResolvedJadwalWithOwners(finalPayload);
+
     return NextResponse.json(
       {
         success: true,
         message: isReset
           ? "Jadwal berhasil dikembalikan ke default Excel 2027."
           : "Perubahan Jadwal 24 Jam berhasil disimpan.",
-        data: finalPayload,
+        data: resolved.schedule,
+        usersByGroup: resolved.usersByGroup,
         canEdit: true,
       },
       { headers: NO_CACHE }

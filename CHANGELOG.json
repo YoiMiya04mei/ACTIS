@@ -4,6 +4,25 @@
   "branch": "main",
   "releases": [
     {
+      "version": "1.2.87",
+      "date": "2026-12-31T09:53:02+07:00",
+      "title": "Group Shift di Pengaturan User, Sinkronisasi Jadwal 24 Jam & Lock Jam Absen Otomatis",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Menambahkan kolom dan dropdown Group Shift (GROUP 1-4 atau Non-Shift) pada menu Pengaturan User Akses (/settings/users) serta API /api/users tersimpan di SystemSetting actis_user_shift_groups_v1 tanpa migrasi Prisma baru"
+        },
+        {
+          "type": "feat",
+          "text": "Menyinkronkan nama pemilik group pada menu Jadwal 24 Jam (/jadwal & /api/jadwal/swaps) secara otomatis dari pemilik akun yang ditugaskan di Pengaturan User Akses"
+        },
+        {
+          "type": "improve",
+          "text": "Menghapus dropdown pilihan shift manual di halaman /absen; jam masuk kini terkunci otomatis di server berdasarkan shift (Pagi 06:00, Sore 14:00, Malam 22:00) atau Non-Shift (Senin-Jumat 09:00-17:00, Sabtu 09:00-14:00, Minggu Libur) untuk memicu deteksi keterlambatan"
+        }
+      ]
+    },
+    {
       "version": "1.2.86",
       "date": "2026-12-31T09:21:56+07:00",
       "title": "Fix Blokir GPS Permissions-Policy & Auto-Prompt Allow Lokasi",

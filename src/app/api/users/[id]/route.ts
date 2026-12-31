@@ -7,6 +7,14 @@ import {
   REQUEST_BARANG_ROLE,
 } from "@/lib/requestBarangAuth";
 import { isValidDashboardRole } from "@/lib/accessLevelsStore";
+import {
+  NON_SHIFT_GROUP_ID,
+  getStoredUserShiftGroups,
+  isValidShiftGroupChoice,
+  removeUserShiftGroup,
+  setUserShiftGroup,
+} from "@/lib/shiftGroupStore";
+import { getStoredJadwal } from "@/lib/jadwalSwapStore";
 
 export async function PUT(
   request: NextRequest,
@@ -19,7 +27,7 @@ export async function PUT(
   try {
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
-    const { nama, email, role, password } = body;
+    const { nama, email, role, password, shift_group } = body;
 
     const existingUser = await prisma.user.findUnique({
       where: { id },
@@ -133,6 +141,20 @@ export async function PUT(
       },
     });
 
+    let nextShiftGroup = (await getStoredUserShiftGroups())[id] || NON_SHIFT_GROUP_ID;
+    if (typeof shift_group === "string" && shift_group.trim()) {
+      const cleanGroup = shift_group.trim();
+      const baseSchedule = await getStoredJadwal();
+      if (!isValidShiftGroupChoice(cleanGroup, baseSchedule)) {
+        return NextResponse.json(
+          { success: false, error: `Group shift '${cleanGroup}' tidak valid.` },
+          { status: 400 }
+        );
+      }
+      await setUserShiftGroup(id, cleanGroup);
+      nextShiftGroup = cleanGroup;
+    }
+
     const clientIp = getRequestClientIp(request);
     const userAgent = parseUserAgent(request.headers.get("user-agent"));
     recordActivity({
@@ -140,7 +162,7 @@ export async function PUT(
       email: auth.user.email,
       ip_address: clientIp,
       tipe: "UPDATE_USER",
-      aktifitas: `Memperbarui data pengguna ACTIS: ${updatedUser.nama} (${updatedUser.email}) - Role: ${updatedUser.role}`,
+      aktifitas: `Memperbarui data pengguna ACTIS: ${updatedUser.nama} (${updatedUser.email}) - Role: ${updatedUser.role} - Group: ${nextShiftGroup}`,
       detail: password ? "Data profil & kata sandi diperbarui oleh Administrator" : "Data profil diperbarui",
       user_agent: userAgent,
     }).catch(() => {});
@@ -148,7 +170,7 @@ export async function PUT(
     return NextResponse.json({
       success: true,
       message: `Data pengguna ACTIS '${updatedUser.nama}' berhasil diperbarui.`,
-      data: updatedUser,
+      data: { ...updatedUser, shift_group: nextShiftGroup },
     });
   } catch (err: any) {
     console.error("PUT /api/users/[id] error:", err);
@@ -307,6 +329,7 @@ export async function DELETE(
     await prisma.user.delete({
       where: { id },
     });
+    await removeUserShiftGroup(id);
 
     const clientIp = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "103.155.196.63";
     const userAgent = parseUserAgent(request.headers.get("user-agent"));

@@ -22,13 +22,11 @@ import {
 import { useCurrentUser } from "@/context/UserContext";
 import { SHIFT_META, type ShiftCode } from "@/lib/jadwalData";
 import {
-  SHIFT_START_HHMM,
   computeLateMinutes,
   formatAbsenDateId,
   formatLateDuration,
   getWibDateParts,
   type AbsenRecord,
-  type AbsenShiftChoice,
   type ResolvedShiftInfo,
 } from "@/lib/absenUtils";
 import {
@@ -44,13 +42,17 @@ class GpsCaptureError extends Error {
   }
 }
 
-const MANUAL_SHIFT_OPTIONS: Array<{ value: AbsenShiftChoice; label: string }> = [
-  { value: "P", label: "PAGI (06:00 - 14:00)" },
-  { value: "S", label: "SORE (14:00 - 22:00)" },
-  { value: "M", label: "MALAM (22:00 - 06:00)" },
-  { value: "L", label: "LIBUR (Masuk Lembur / Pengganti)" },
-  { value: "NON_SHIFT", label: "Non-Shift (Fleksibel)" },
-];
+const DEFAULT_DUMMY_SHIFT: ResolvedShiftInfo = {
+  source: "jadwal",
+  matchedGroupLabel: null,
+  matchedMember: null,
+  yearMismatch: false,
+  scheduleYear: 2027,
+  shiftCode: "NON_SHIFT",
+  shiftLabel: "NON-SHIFT",
+  hoursText: "09:00-17:00",
+  scheduledStart: "09:00",
+};
 
 export default function AbsenPage() {
   const { currentUser } = useCurrentUser();
@@ -61,7 +63,6 @@ export default function AbsenPage() {
   const [records, setRecords] = useState<AbsenRecord[]>([]);
   const [todayRecord, setTodayRecord] = useState<AbsenRecord | null>(null);
   const [todayShift, setTodayShift] = useState<ResolvedShiftInfo | null>(null);
-  const [manualShift, setManualShift] = useState<AbsenShiftChoice>("NON_SHIFT");
 
   // Live WIB Clock
   const [nowWib, setNowWib] = useState(() => getWibDateParts(new Date()));
@@ -227,9 +228,6 @@ export default function AbsenPage() {
       setRecords(Array.isArray(json.records) ? json.records : []);
       setTodayRecord(json.todayRecord || null);
       setTodayShift(json.todayShift || null);
-      if (json.todayShift?.shiftCode && json.todayShift.source === "jadwal") {
-        setManualShift(json.todayShift.shiftCode);
-      }
     } catch (err) {
       setNotice({
         type: "error",
@@ -348,33 +346,17 @@ export default function AbsenPage() {
     };
   }, [gpsGuideOpen, gpsReadyInfo, checkGpsFromGuide]);
 
-  // Effective shift used for check-in lateness preview
+  // Locked shift resolved server-side from Pengaturan User Akses + Jadwal 24 Jam
   const effectiveShift = useMemo(() => {
-    if (todayShift?.source === "jadwal") {
-      return {
-        shiftCode: todayShift.shiftCode,
-        shiftLabel: todayShift.shiftLabel,
-        hoursText: todayShift.hoursText,
-        scheduledStart: todayShift.scheduledStart,
-        isFromJadwal: true,
-      };
-    }
-    const start =
-      manualShift === "P" || manualShift === "S" || manualShift === "M"
-        ? SHIFT_START_HHMM[manualShift]
-        : null;
-    const meta =
-      manualShift === "P" || manualShift === "S" || manualShift === "M" || manualShift === "L"
-        ? SHIFT_META[manualShift]
-        : null;
+    const info = todayShift || DEFAULT_DUMMY_SHIFT;
     return {
-      shiftCode: manualShift,
-      shiftLabel: meta ? meta.label : "NON-SHIFT",
-      hoursText: meta ? meta.hours : "Fleksibel",
-      scheduledStart: start,
-      isFromJadwal: false,
+      shiftCode: info.shiftCode,
+      shiftLabel: info.shiftLabel,
+      hoursText: info.hoursText,
+      scheduledStart: info.scheduledStart,
+      isFromJadwal: true,
     };
-  }, [todayShift, manualShift]);
+  }, [todayShift]);
 
   const previewLateMinutes = useMemo(() => {
     return computeLateMinutes(
@@ -407,7 +389,6 @@ export default function AbsenPage() {
           latitude: gps.latitude,
           longitude: gps.longitude,
           accuracyMeters: gps.accuracyMeters,
-          manualShift: effectiveShift.isFromJadwal ? undefined : effectiveShift.shiftCode,
           lateReason: reasonText.trim() || undefined,
         }),
       });
@@ -838,55 +819,9 @@ export default function AbsenPage() {
         ) : null}
       </div>
 
-      {/* Centered Masuk Button Right Above Data Absensi (Lokasi & Device auto-generated via GPS + UA) */}
+      {/* Centered Masuk Button Right Above Data Absensi (Shift & Lokasi & Device auto-locked) */}
       {!loading && !todayRecord && (
         <div className="flex flex-col items-center justify-center gap-2.5 py-2">
-          <div className="flex items-center gap-2 text-xs">
-            <Clock className="w-3.5 h-3.5 text-slate-400" />
-            {effectiveShift.isFromJadwal ? (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                {shiftBadgeMeta && (
-                  <span
-                    className="px-1.5 py-0.5 rounded text-[10px] font-black border"
-                    style={{
-                      backgroundColor: shiftBadgeMeta.bgHex,
-                      color: shiftBadgeMeta.textHex,
-                      borderColor: shiftBadgeMeta.borderHex,
-                    }}
-                  >
-                    {shiftBadgeMeta.code}
-                  </span>
-                )}
-                <span className="font-bold text-slate-900 dark:text-white">
-                  Shift {effectiveShift.shiftLabel}
-                </span>
-                <span className="text-[11px] text-slate-500 font-mono">
-                  {effectiveShift.hoursText}
-                </span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <select
-                  value={manualShift}
-                  onChange={(e) => setManualShift(e.target.value as AbsenShiftChoice)}
-                  aria-label="Pilih Jadwal Shift"
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 shadow-2xs"
-                >
-                  {MANUAL_SHIFT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                {todayShift?.yearMismatch && (
-                  <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                    (Jadwal tersimpan tahun {todayShift.scheduleYear})
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
           <button
             type="button"
             disabled={Boolean(submitting) || locLoading}

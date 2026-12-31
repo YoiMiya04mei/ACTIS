@@ -69,6 +69,7 @@ export default function UserSettingsPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState("noc_engineer");
+  const [newShiftGroup, setNewShiftGroup] = useState("non_shift");
   const [addLoading, setAddLoading] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [addSuccess, setAddSuccess] = useState<string | null>(null);
@@ -79,10 +80,19 @@ export default function UserSettingsPage() {
   const [editNama, setEditNama] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editRole, setEditRole] = useState("noc_engineer");
+  const [editShiftGroup, setEditShiftGroup] = useState("non_shift");
   const [editPassword, setEditPassword] = useState("");
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
+
+  // Available Shift Groups synced from Jadwal 24 Jam
+  const [shiftGroups, setShiftGroups] = useState<Array<{ id: string; label: string; member: string }>>([
+    { id: "g1", label: "GROUP 1", member: "DANDI" },
+    { id: "g2", label: "GROUP 2", member: "FITRA" },
+    { id: "g3", label: "GROUP 3", member: "NANDAN" },
+    { id: "g4", label: "GROUP 4", member: "INTAN" },
+  ]);
 
   // Request-Barang Portal Accounts & Controls (Isolated from ACTIS accounts)
   const [rbAccounts, setRbAccounts] = useState<RequestBarangAccountItem[]>([]);
@@ -137,6 +147,14 @@ export default function UserSettingsPage() {
 
   useEffect(() => {
     fetchUsers();
+    fetch("/api/jadwal", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.success && Array.isArray(json.data?.groups) && json.data.groups.length > 0) {
+          setShiftGroups(json.data.groups);
+        }
+      })
+      .catch(() => {});
   }, [fetchUsers]);
 
   const isAdmin = currentUser?.role === "admin";
@@ -545,6 +563,7 @@ export default function UserSettingsPage() {
     setNewEmail("");
     setNewPassword("");
     setNewRole("noc_engineer");
+    setNewShiftGroup("non_shift");
     setIsAddModalOpen(true);
   };
 
@@ -772,6 +791,7 @@ export default function UserSettingsPage() {
       email: newEmail.trim(),
       password: newPassword,
       role: newRole,
+      shift_group: newShiftGroup,
     });
     setAddLoading(false);
 
@@ -783,6 +803,7 @@ export default function UserSettingsPage() {
       setNewEmail("");
       setNewPassword("");
       setNewRole("noc_engineer");
+      setNewShiftGroup("non_shift");
       setTimeout(() => {
         setIsAddModalOpen(false);
         setAddSuccess(null);
@@ -795,6 +816,7 @@ export default function UserSettingsPage() {
     setEditNama(user.nama);
     setEditEmail(user.email || "");
     setEditRole(user.role);
+    setEditShiftGroup(user.shift_group || "non_shift");
     setEditPassword("");
     setEditError(null);
     setEditSuccess(null);
@@ -821,6 +843,7 @@ export default function UserSettingsPage() {
       nama: editNama.trim(),
       email: editEmail.trim(),
       role: editRole,
+      shift_group: editShiftGroup,
       password: editPassword || undefined,
     });
     setEditLoading(false);
@@ -1037,6 +1060,7 @@ export default function UserSettingsPage() {
                     <th className="px-5 py-3.5">Nama &amp; Pengguna</th>
                     <th className="px-5 py-3.5">Email Kantor</th>
                     <th className="px-5 py-3.5">Level Akses (Role)</th>
+                    <th className="px-5 py-3.5">Group Shift</th>
                     <th className="px-5 py-3.5">Hak Akses Sistem</th>
                     <th className="px-5 py-3.5 text-right">Aksi</th>
                   </tr>
@@ -1079,6 +1103,28 @@ export default function UserSettingsPage() {
                           >
                             {getRoleLabel(u.role)}
                           </span>
+                        </td>
+
+                        <td className="px-5 py-3.5">
+                          {(() => {
+                            const sg = u.shift_group || "non_shift";
+                            const matched = shiftGroups.find((g) => g.id === sg);
+                            if (sg !== "non_shift" && matched) {
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                                  {matched.label}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span
+                                className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200"
+                                title="Senin–Jumat 09:00–17:00 WIB · Sabtu 09:00–14:00 WIB · Minggu Libur"
+                              >
+                                Non-Shift
+                              </span>
+                            );
+                          })()}
                         </td>
 
                         <td className="px-5 py-3.5">
@@ -1138,7 +1184,7 @@ export default function UserSettingsPage() {
 
                   {filteredUsers.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-5 py-8 text-center text-slate-400">
+                      <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
                         Tidak ada akun ACTIS yang cocok dengan pencarian "{searchTerm}".
                       </td>
                     </tr>
@@ -1928,6 +1974,29 @@ export default function UserSettingsPage() {
                 </p>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Group Shift (Jadwal 24 Jam &amp; Absen)
+                </label>
+                <select
+                  value={newShiftGroup}
+                  onChange={(e) => setNewShiftGroup(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white transition"
+                >
+                  <option value="non_shift">
+                    Non-Shift (Sen–Jum 09:00–17:00 · Sab 09:00–14:00)
+                  </option>
+                  {shiftGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label} (Jadwal Shift 24 Jam: P 06:00 · S 14:00 · M 22:00)
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Otomatis mengunci jam masuk &amp; memicu deteksi telat di menu Absen serta menampilkan nama akun di menu Jadwal 24 Jam.
+                </p>
+              </div>
+
               <div className="pt-3 flex items-center justify-end space-x-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -2055,6 +2124,29 @@ export default function UserSettingsPage() {
                   {editRole === "admin"
                     ? "Akun Administrator memiliki hak penuh untuk menambah, mengedit & menghapus user."
                     : "Akun staf non-admin tidak dapat mengelola pengguna lain."}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Group Shift (Jadwal 24 Jam &amp; Absen)
+                </label>
+                <select
+                  value={editShiftGroup}
+                  onChange={(e) => setEditShiftGroup(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white transition"
+                >
+                  <option value="non_shift">
+                    Non-Shift (Sen–Jum 09:00–17:00 · Sab 09:00–14:00)
+                  </option>
+                  {shiftGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label} (Jadwal Shift 24 Jam: P 06:00 · S 14:00 · M 22:00)
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Jika dipilih GROUP 1–4, nama pemilik akun ini otomatis muncul pada menu Jadwal 24 Jam dan jam masuk Absen terkunci sesuai jadwal shift.
                 </p>
               </div>
 

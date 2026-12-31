@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { getRequestClientIp, requireAuth } from "@/lib/security";
 import { parseUserAgent, recordActivity } from "@/lib/activityLogService";
-import { getStoredJadwal } from "@/lib/jadwalSwapStore";
+import { getResolvedJadwalWithOwners } from "@/lib/shiftGroupStore";
 import {
   getStoredAbsenRecords,
   saveStoredAbsenRecords,
@@ -15,7 +15,6 @@ import {
   resolveShiftForUser,
   sanitizeTimeInput,
   type AbsenRecord,
-  type AbsenShiftChoice,
 } from "@/lib/absenUtils";
 
 export const runtime = "nodejs";
@@ -34,15 +33,16 @@ export async function GET(request: NextRequest) {
 
   try {
     const wib = getWibDateParts(new Date());
-    const [records, schedule] = await Promise.all([
+    const [records, resolvedJadwal] = await Promise.all([
       getStoredAbsenRecords(),
-      getStoredJadwal(),
+      getResolvedJadwalWithOwners(),
     ]);
 
     const todayShift = resolveShiftForUser({
-      schedule,
+      schedule: resolvedJadwal.schedule,
       userName: auth.user.nama,
       wib,
+      assignedShiftGroupId: resolvedJadwal.userShiftGroups[auth.user.id] || null,
     });
 
     const todayRecord =
@@ -106,9 +106,9 @@ export async function POST(request: NextRequest) {
     const deviceLabel = detectDeviceLabelFromUa(rawUa);
     const userAgentLog = parseUserAgent(rawUa);
 
-    const [records, schedule] = await Promise.all([
+    const [records, resolvedJadwal] = await Promise.all([
       getStoredAbsenRecords(),
-      getStoredJadwal(),
+      getResolvedJadwalWithOwners(),
     ]);
 
     const todayIdx = records.findIndex(
@@ -126,19 +126,12 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const rawManualShift =
-        typeof body?.manualShift === "string" ? body.manualShift.trim() : "";
-      const manualShift: AbsenShiftChoice | null = ["P", "S", "M", "L", "NON_SHIFT"].includes(
-        rawManualShift
-      )
-        ? (rawManualShift as AbsenShiftChoice)
-        : null;
-
+      // Shift is strictly locked server-side from Pengaturan User Akses + Jadwal 24 Jam
       const shiftInfo = resolveShiftForUser({
-        schedule,
+        schedule: resolvedJadwal.schedule,
         userName: auth.user.nama,
         wib,
-        manualShift,
+        assignedShiftGroupId: resolvedJadwal.userShiftGroups[auth.user.id] || null,
       });
 
       const lateMinutes = computeLateMinutes(

@@ -55,6 +55,43 @@ export const SHIFT_START_HHMM: Record<Exclude<ShiftCode, "L">, string> = {
   M: "22:00",
 };
 
+export const NON_SHIFT_GROUP_ID = "non_shift";
+
+/** 0 = Minggu, 1 = Senin, ..., 6 = Sabtu (WIB date key) */
+export function getWibDayOfWeek(dateKey: string): number {
+  const m = String(dateKey || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return 1;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return dt.getUTCDay();
+}
+
+export function getNonShiftScheduleForDay(dateKey: string): {
+  shiftLabel: string;
+  hoursText: string;
+  scheduledStart: string | null;
+} {
+  const dow = getWibDayOfWeek(dateKey);
+  if (dow === 0) {
+    return {
+      shiftLabel: "LIBUR (Minggu)",
+      hoursText: "-",
+      scheduledStart: null,
+    };
+  }
+  if (dow === 6) {
+    return {
+      shiftLabel: "NON-SHIFT (Sabtu)",
+      hoursText: "09:00-14:00",
+      scheduledStart: "09:00",
+    };
+  }
+  return {
+    shiftLabel: "NON-SHIFT",
+    hoursText: "09:00-17:00",
+    scheduledStart: "09:00",
+  };
+}
+
 export function getWibDateParts(date: Date = new Date()): WibDateParts {
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Jakarta",
@@ -132,13 +169,72 @@ export function resolveShiftForUser(params: {
   schedule: JadwalSchedulePayload;
   userName: string;
   wib: WibDateParts;
-  manualShift?: AbsenShiftChoice | null;
+  assignedShiftGroupId?: string | null;
 }): ResolvedShiftInfo {
-  const { schedule, userName, wib, manualShift } = params;
+  const { schedule, userName, wib, assignedShiftGroupId } = params;
+  const yearMismatch = wib.year !== schedule.year;
+  const cleanAssigned = String(assignedShiftGroupId || "").trim();
+
+  const buildNonShiftInfo = (
+    matchedGroupLabel: string | null = null,
+    matchedMember: string | null = null
+  ): ResolvedShiftInfo => {
+    const ns = getNonShiftScheduleForDay(wib.dateKey);
+    return {
+      source: "jadwal",
+      matchedGroupLabel,
+      matchedMember,
+      yearMismatch: false,
+      scheduleYear: schedule.year,
+      shiftCode: ns.scheduledStart ? "NON_SHIFT" : "L",
+      shiftLabel: ns.shiftLabel,
+      hoursText: ns.hoursText,
+      scheduledStart: ns.scheduledStart,
+    };
+  };
+
+  // 1. Explicit assignment to Non-Shift from Pengaturan User Akses
+  if (cleanAssigned === NON_SHIFT_GROUP_ID) {
+    return buildNonShiftInfo("NON-SHIFT", userName);
+  }
+
+  // 2. Explicit assignment to a Shift Group (g1..g4) from Pengaturan User Akses
+  if (cleanAssigned) {
+    const explicitGroup = schedule.groups.find((g) => g.id === cleanAssigned);
+    if (explicitGroup) {
+      if (yearMismatch) {
+        return {
+          source: "jadwal",
+          matchedGroupLabel: explicitGroup.label,
+          matchedMember: explicitGroup.member,
+          yearMismatch: true,
+          scheduleYear: schedule.year,
+          shiftCode: "L",
+          shiftLabel: `MENUNGGU JADWAL ${schedule.year}`,
+          hoursText: "-",
+          scheduledStart: null,
+        };
+      }
+      const monthObj = schedule.months.find((m) => m.month === wib.month);
+      const rawCode = (monthObj?.shifts?.[explicitGroup.id]?.[wib.day - 1] || "L") as ShiftCode;
+      const meta = SHIFT_META[rawCode] || SHIFT_META.L;
+      return {
+        source: "jadwal",
+        matchedGroupLabel: explicitGroup.label,
+        matchedMember: explicitGroup.member,
+        yearMismatch: false,
+        scheduleYear: schedule.year,
+        shiftCode: rawCode,
+        shiftLabel: meta.label,
+        hoursText: meta.hours,
+        scheduledStart: rawCode === "L" ? null : SHIFT_START_HHMM[rawCode],
+      };
+    }
+  }
+
+  // 3. Fallback when user hasn't been assigned yet: check name match on schedule year, else Non-Shift
   const normalizedUser = normalizeUserMatchToken(userName);
   const userTokens = normalizedUser.split(" ").filter((t) => t.length >= 2);
-
-  // Match logged-in user name against Jadwal 24 Jam groups (e.g. "Fitra Kurniawan" <-> "FITRA")
   const matchedGroup = schedule.groups.find((g) => {
     const memberNorm = normalizeUserMatchToken(g.member);
     if (!memberNorm) return false;
@@ -148,13 +244,10 @@ export function resolveShiftForUser(params: {
     return memberTokens.some((mt) => userTokens.includes(mt));
   });
 
-  const yearMismatch = wib.year !== schedule.year;
-
   if (matchedGroup && !yearMismatch) {
     const monthObj = schedule.months.find((m) => m.month === wib.month);
     const rawCode = (monthObj?.shifts?.[matchedGroup.id]?.[wib.day - 1] || "L") as ShiftCode;
     const meta = SHIFT_META[rawCode] || SHIFT_META.L;
-    const start = rawCode === "L" ? null : SHIFT_START_HHMM[rawCode];
     return {
       source: "jadwal",
       matchedGroupLabel: matchedGroup.label,
@@ -164,55 +257,25 @@ export function resolveShiftForUser(params: {
       shiftCode: rawCode,
       shiftLabel: meta.label,
       hoursText: meta.hours,
-      scheduledStart: start,
+      scheduledStart: rawCode === "L" ? null : SHIFT_START_HHMM[rawCode],
     };
   }
 
-  // Fallback when user is not in the 4 shift groups or current year differs from schedule.year
-  const chosen: AbsenShiftChoice =
-    manualShift && ["P", "S", "M", "L", "NON_SHIFT"].includes(manualShift)
-      ? manualShift
-      : "NON_SHIFT";
-
-  if (chosen === "NON_SHIFT") {
-    return {
-      source: manualShift ? "manual" : "none",
-      matchedGroupLabel: matchedGroup?.label || null,
-      matchedMember: matchedGroup?.member || null,
-      yearMismatch,
-      scheduleYear: schedule.year,
-      shiftCode: "NON_SHIFT",
-      shiftLabel: "NON-SHIFT",
-      hoursText: "Fleksibel",
-      scheduledStart: null,
-    };
-  }
-
-  const meta = SHIFT_META[chosen];
-  return {
-    source: "manual",
-    matchedGroupLabel: matchedGroup?.label || null,
-    matchedMember: matchedGroup?.member || null,
-    yearMismatch,
-    scheduleYear: schedule.year,
-    shiftCode: chosen,
-    shiftLabel: meta.label,
-    hoursText: meta.hours,
-    scheduledStart: chosen === "L" ? null : SHIFT_START_HHMM[chosen],
-  };
+  return buildNonShiftInfo(null, null);
 }
 
 /**
  * Computes late minutes against the scheduled shift start time in WIB.
- * For regular shifts (P 06:00, S 14:00, M 22:00), clocking in at or before start returns 0.
- * Clocking in after start returns positive minutes late (minimum 1 minute if past HH:MM:59 or HH:MM+1).
+ * For regular shifts (P 06:00, S 14:00, M 22:00) and Non-Shift (Sen-Jum/Sabtu 09:00),
+ * clocking in at or before start returns 0.
+ * Clocking in after start returns positive minutes late.
  */
 export function computeLateMinutes(
   scheduledStart: string | null | undefined,
   actualWib: WibDateParts,
   shiftCode?: AbsenShiftChoice
 ): number {
-  if (!scheduledStart || shiftCode === "L" || shiftCode === "NON_SHIFT") {
+  if (!scheduledStart || shiftCode === "L") {
     return 0;
   }
   const startMin = parseHHMMToMinutes(scheduledStart);

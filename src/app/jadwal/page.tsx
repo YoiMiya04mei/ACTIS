@@ -698,7 +698,7 @@ export default function Jadwal24JamPage() {
         {/* Inline Edit Hint or Notice */}
         {isEditing && (
           <div className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
-            Mode Edit aktif: klik sel mana saja untuk mengganti shift secara berurutan (<strong>P → S → M → L</strong>), atau ubah nama anggota langsung di kolom kiri.
+            Mode Edit aktif: klik sel mana saja untuk mengganti shift secara berurutan (<strong>P → S → M → L</strong>). Nama pemilik group otomatis mengikuti penugasan <strong>Group Shift</strong> di menu <strong>Pengaturan User Akses</strong>.
           </div>
         )}
 
@@ -814,7 +814,7 @@ export default function Jadwal24JamPage() {
                   <table className="w-full border-collapse text-center min-w-[820px]">
                     <thead>
                       <tr className="bg-slate-100 dark:bg-slate-800/90 border-b border-slate-300 dark:border-slate-700">
-                        <th className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 text-left px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 border-r border-slate-300 dark:border-slate-700 w-[156px] min-w-[156px]">
+                        <th className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 text-left px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 border-r border-slate-300 dark:border-slate-700 w-[200px] min-w-[200px]">
                           Group · Nama
                         </th>
                         {daysArr.map((day) => {
@@ -859,26 +859,17 @@ export default function Jadwal24JamPage() {
                             key={grp.id}
                             className="border-b border-slate-200 dark:border-slate-700/80 last:border-b-0"
                           >
-                            <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-300 dark:border-slate-700 px-3 py-1.5 text-left whitespace-nowrap">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[10px] font-black text-slate-500 dark:text-slate-400">
+                            <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-300 dark:border-slate-700 px-3 py-1.5 text-left max-w-[200px]">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <span className="text-[10px] font-black text-slate-500 dark:text-slate-400 shrink-0">
                                   {grp.label}
                                 </span>
-                                {isEditing ? (
-                                  <input
-                                    type="text"
-                                    value={grp.member}
-                                    onChange={(e) =>
-                                      handleMemberChange(grp.id, e.target.value)
-                                    }
-                                    maxLength={24}
-                                    className="w-20 px-1.5 py-0.5 text-[10px] font-extrabold rounded border border-indigo-400 bg-white dark:bg-slate-950 text-slate-900 dark:text-white outline-none text-right"
-                                  />
-                                ) : (
-                                  <span className="text-[11px] font-black text-slate-900 dark:text-white">
-                                    {grp.member || "-"}
-                                  </span>
-                                )}
+                                <span
+                                  title={`${grp.member || "-"} (diambil otomatis dari Pengaturan User Akses)`}
+                                  className="text-[10px] font-black text-slate-900 dark:text-white truncate text-right"
+                                >
+                                  {grp.member || "-"}
+                                </span>
                               </div>
                             </td>
                             {daysArr.map((day) => {

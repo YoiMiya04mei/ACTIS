@@ -7,6 +7,13 @@ import {
   REQUEST_BARANG_ROLE,
 } from "@/lib/requestBarangAuth";
 import { isValidDashboardRole } from "@/lib/accessLevelsStore";
+import {
+  NON_SHIFT_GROUP_ID,
+  getResolvedJadwalWithOwners,
+  isValidShiftGroupChoice,
+  setUserShiftGroup,
+} from "@/lib/shiftGroupStore";
+import { getStoredJadwal } from "@/lib/jadwalSwapStore";
 
 export const dynamic = "force-dynamic";
 
@@ -15,24 +22,36 @@ export async function GET(request: NextRequest) {
   if (!auth.ok) return auth.response;
 
   try {
-    const users = await prisma.user.findMany({
-      where: {
-        AND: [
-          { email: { not: "system.archived@actis.internal" } },
-          { role: { not: REQUEST_BARANG_ROLE } },
-        ],
-      },
-      orderBy: { nama: "asc" },
-      select: {
-        id: true,
-        nama: true,
-        email: true,
-        role: true,
-        created_at: true,
-      },
-    });
+    const [users, resolved] = await Promise.all([
+      prisma.user.findMany({
+        where: {
+          AND: [
+            { email: { not: "system.archived@actis.internal" } },
+            { role: { not: REQUEST_BARANG_ROLE } },
+          ],
+        },
+        orderBy: { nama: "asc" },
+        select: {
+          id: true,
+          nama: true,
+          email: true,
+          role: true,
+          created_at: true,
+        },
+      }),
+      getResolvedJadwalWithOwners(),
+    ]);
 
-    return NextResponse.json({ success: true, data: users });
+    const enriched = users.map((u) => ({
+      ...u,
+      shift_group: resolved.userShiftGroups[u.id] || NON_SHIFT_GROUP_ID,
+    }));
+
+    return NextResponse.json({
+      success: true,
+      data: enriched,
+      shiftGroups: resolved.schedule.groups,
+    });
   } catch (err: any) {
     console.error("GET /api/users error:", err);
     return NextResponse.json(
@@ -49,7 +68,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}));
-    const { nama, email, password, role } = body;
+    const { nama, email, password, role, shift_group } = body;
 
     if (role === REQUEST_BARANG_ROLE) {
       return NextResponse.json(
@@ -116,6 +135,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const requestedShiftGroup =
+      typeof shift_group === "string" && shift_group.trim()
+        ? shift_group.trim()
+        : NON_SHIFT_GROUP_ID;
+    const baseSchedule = await getStoredJadwal();
+    if (!isValidShiftGroupChoice(requestedShiftGroup, baseSchedule)) {
+      return NextResponse.json(
+        { success: false, error: `Group shift '${requestedShiftGroup}' tidak valid.` },
+        { status: 400 }
+      );
+    }
+
     const hashedPassword = hashPassword(String(password));
     const newUser = await prisma.user.create({
       data: {
@@ -133,6 +164,8 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    await setUserShiftGroup(newUser.id, requestedShiftGroup);
+
     const clientIp = getRequestClientIp(request);
     const userAgent = parseUserAgent(request.headers.get("user-agent"));
     recordActivity({
@@ -140,14 +173,14 @@ export async function POST(request: NextRequest) {
       email: auth.user.email,
       ip_address: clientIp,
       tipe: "CREATE_USER",
-      aktifitas: `Menambahkan pengguna ACTIS: ${newUser.nama} (${newUser.email}) - Role: ${newUser.role}`,
+      aktifitas: `Menambahkan pengguna ACTIS: ${newUser.nama} (${newUser.email}) - Role: ${newUser.role} - Group: ${requestedShiftGroup}`,
       user_agent: userAgent,
     }).catch(() => {});
 
     return NextResponse.json({
       success: true,
       message: `Pengguna ACTIS '${newUser.nama}' berhasil ditambahkan.`,
-      data: newUser,
+      data: { ...newUser, shift_group: requestedShiftGroup },
     });
   } catch (err: any) {
     console.error("POST /api/users error:", err);
